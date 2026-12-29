@@ -21,6 +21,29 @@ test("paid confirmation has the full authoritative money breakdown and human rep
   assert.doesNotMatch(result.text,/moves into production|in our queue to be prepared/);
 });
 
+test("customer emails use the same short prefix without changing order or tracking IDs", () => {
+  const reference = "LJ01a23bc456789abcdef01234";
+  const input = { ...paid(), orderId: reference };
+  const order = Object.freeze({ email: input.recipient.email, reference });
+  const shipment = { id: 123, shipment_status: "shipped", delivery_status: "delivered",
+    shipped_at: "2026-09-25T06:53:00Z", delivered_at: "2026-09-28T16:04:00Z",
+    tracking_number: "1234567890123456789012", tracking_url: "https://example.com/track/1234567890123456789012" };
+  const url = "https://www.localjagoff.com/review#" + "a".repeat(64);
+  const shipped = mail.shipmentEmail(order, shipment);
+  const review = mail.reviewEmail(order, url);
+  for (const result of [mail.orderConfirmation(input), shipped, mail.deliveryEmail(order, shipment),
+    mail.deliveryEmail(order, shipment, url, true), review]) {
+    for (const body of [result.text, result.html]) {
+      assert.match(body, /Order:? LJ01a23bc4(?:<|\n)/);
+      assert.ok(!body.includes(reference));
+    }
+  }
+  assert.equal(input.orderId, reference);
+  assert.ok(shipped.text.includes(shipment.tracking_number));
+  assert.ok(shipped.html.includes(shipment.tracking_url));
+  assert.ok(review.html.includes(url));
+});
+
 test("unpaid, non-USD and inconsistent total confirmations fail closed", () => {
   for (const change of [{ payment_status: "unpaid" }, { currency: "eur" }, { amount_total: 1 }, { amount_subtotal: NaN }]) {
     const input = paid(); Object.assign(input.session, change);
