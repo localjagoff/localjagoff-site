@@ -13,6 +13,7 @@ import catalogSnapshot from './lib/catalog-snapshot.cjs';
 import wake from './lib/communications-wake.cjs';
 import communicationsStore from './lib/communications-store.cjs';
 import productRoute from './lib/cloudflare-product-route.cjs';
+import retiredCustomOrder from './lib/retired-custom-order-route.cjs';
 import {renderProduct,buildId} from './.open-next/product-render.mjs';
 const product=productRoute.createProductRoute({renderProduct,buildId});
 
@@ -20,6 +21,7 @@ globalThis.fetch=budget.installBudget(globalThis.fetch);
 
 export default {
   fetch(request,env,ctx){
+    if(retiredCustomOrder.isRetiredCustomOrderPath(new URL(request.url).pathname))return retiredCustomOrder.gone();
     if(new URL(request.url).pathname==='/api/internal/cloudflare-review-verification')return budget.withBudget(()=>review.request(request,env));
     if(new URL(request.url).pathname==='/api/internal/cloudflare-provider-bootstrap')return budget.withBudget(()=>bootstrap.request(request,env));
     return budget.withBudget(async()=>{

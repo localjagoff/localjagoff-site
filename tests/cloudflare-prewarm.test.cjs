@@ -48,6 +48,25 @@ test('route prewarming awaits onStart and surfaces every route failure; changes 
     originalServer.replace(ROUTE_CONFIG,WARM_ROUTE_CONFIG)])assert.throws(()=>patchRoutes(source),/route preloader changed/);
 });
 
+test('audited let loop remains let in Linux output; mixed loop forms are rejected',()=>{
+  const pageLet=PAGE_PRELOAD.replace('for(const page','for(let page');
+  const strictLet=STRICT_PAGE_PRELOAD.replace('for(const page','for(let page');
+  const input=originalServer.replace(PAGE_PRELOAD,pageLet);
+  const patched=patchRoutes(input);
+  assert.ok(patched.includes(strictLet));
+  assert.equal(patchRoutes(patched),patched);
+  assert.throws(()=>patchRoutes(input+PAGE_PRELOAD),/route preloader changed/);
+  assert.throws(()=>patchRoutes(input+pageLet),/route preloader changed/);
+});
+
+function instrumentPagePrewarm(server){
+  const variants=[STRICT_PAGE_PRELOAD,STRICT_PAGE_PRELOAD.replace('for(const page','for(let page')];
+  const match=variants.filter(v=>server.split(v).length===2);
+  assert.equal(match.length,1,'instrument one audited strict route loader');
+  return server.replace(match[0],match[0].replace('}).catch(',
+    '}).then(()=>globalThis.__prewarmLoaded.push(page)).catch('));
+}
+
 function fixture(t){
   const temporary=fs.realpathSync(os.tmpdir());
   const dir=fs.mkdtempSync(path.join(temporary,'localjagoff-prewarm-test-'));
@@ -148,15 +167,34 @@ test('real generated OpenNext prewarms in workerd with guarded routes, request e
       build.onLoad({filter:/.*/,namespace:'prewarm'},()=>({contents:plan.entry,resolveDir:path.dirname(plan.entryPath),loader:'js'}));
       build.onLoad({filter:/[\\/]\.open-next[\\/]worker\.js$/},()=>({contents:plan.worker,resolveDir:path.dirname(plan.workerPath),loader:'js'}));
       build.onLoad({filter:/[\\/]server-functions[\\/]default[\\/]handler\.mjs$/},()=>({
-        contents:plan.server.replace(STRICT_PAGE_PRELOAD,STRICT_PAGE_PRELOAD.replace('}).catch(',
-          '}).then(()=>globalThis.__prewarmLoaded.push(page)).catch(')),resolveDir:path.dirname(plan.serverPath),loader:'js'}));
+        contents:instrumentPagePrewarm(plan.server),resolveDir:path.dirname(plan.serverPath),loader:'js'}));
     }}]});
-  let transports=0,productReads=0;
-  const mf=new Miniflare({workers:[{config:{name:'prewarm-fixture',type:'worker',compatibilityDate:'2026-09-07',
+  let transports=0,productReads=0,stripeFixtureCalls=0,fixtureSession;
+  const mf=new Miniflare({workers:[{config:{name:'prewarm-fixture',compatibilityDate:'2026-09-07',
     compatibilityFlags:['nodejs_compat'],env:{PREWARM_STARTUP_FIXTURE:{type:'text',value:'bound-before-request'}},
     manifest:{mainModule:'worker.js',modules:{'worker.js':{type:'esm',contents:outputFiles[0].text}}}},
-    dev:{outboundService:{type:'fetcher',handler:request=>{
+    dev:{outboundService:{type:'fetcher',handler:async request=>{
       const url=new URL(request.url);
+      if(url.origin==='https://api.stripe.com'){
+        assert.equal(request.headers.get('authorization'),'Bearer sk_test_fixture');stripeFixtureCalls++;
+        if(request.method==='GET'&&url.pathname==='/v1/tax/settings')return Response.json({status:'active',head_office:{address:{country:'US'}}});
+        if(request.method==='GET'&&url.pathname==='/v1/tax/registrations')return Response.json({data:[{status:'active',country:'US',country_options:{us:{state:'PA',type:'state_sales_tax'}}}],has_more:false});
+        if(request.method==='GET'&&url.pathname.startsWith('/v1/tax_codes/'))return Response.json({id:url.pathname.split('/').at(-1)});
+        if(request.method==='POST'&&url.pathname==='/v1/checkout/sessions'){
+          const form=new URLSearchParams(await request.text()),metadata={};
+          for(const[key,value]of form)if(/^metadata\[[^\]]+\]$/.test(key))metadata[key.slice(9,-1)]=value;
+          assert.equal(form.get('automatic_tax[enabled]'),'false');assert.equal(form.get('ui_mode'),'hosted_page');
+          assert.equal(form.get('shipping_address_collection[allowed_countries][0]'),'US');
+          assert.equal(form.get('shipping_options[0][shipping_rate_data][fixed_amount][amount]'),'495');
+          assert.equal(form.get('line_items[0][price_data][unit_amount]'),'3000');
+          assert.equal(metadata.shipping_cents,'495');
+          fixtureSession={id:'cs_test_LINUXFIXTURE',url:'https://checkout.stripe.com/c/pay/cs_test_LINUXFIXTURE',
+            livemode:false,mode:'payment',ui_mode:'hosted_page',status:'open',currency:'usd',metadata};
+          return Response.json(fixtureSession);
+        }
+        if(request.method==='GET'&&url.pathname==='/v1/checkout/sessions/cs_test_LINUXFIXTURE')return Response.json(fixtureSession);
+        assert.fail('Unapproved Stripe path; payments and external network are forbidden: '+request.method+' '+url.pathname);
+      }
       if(url.origin==='https://api.printful.com'){
         assert.equal(request.method,'GET');assert.equal(request.headers.get('authorization'),'Bearer fixture-product');productReads++;
         if(url.pathname==='/sync/products')return Response.json({code:200,result:[{id:430964873}],paging:{offset:0,total:1}});
@@ -238,6 +276,19 @@ test('real generated OpenNext prewarms in workerd with guarded routes, request e
     assert.equal(product.status,200);const productHtml=await product.text();
     assert.match(productHtml,/Crowned 724 Tee/);assert.match(productHtml,/ProductGroup/);
     assert.equal(productReads,1);
+    for(const[route,content]of [['/','Local Jagoff'],['/tees','Local Jagoff'],['/cart','Your Cart']]){
+      const response=await request(route,{invocationEnv:publicEnv});assert.equal(response.status,200,route);
+      assert.ok((await response.text()).includes(content),route+' storefront HTML');
+    }
+    const checkoutEnv={...publicEnv,CHECKOUT_PAUSED:'false',STRIPE_NORMAL_CHECKOUT_ENABLED:'true',
+      PA_TAX_ENABLED:'true',STRIPE_SECRET_KEY:'sk_test_fixture',NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:'pk_test_fixture'};
+    const start=await request('/api/create-checkout-session',{method:'POST',invocationEnv:checkoutEnv,
+      headers:{origin:'https://fixture.test','content-type':'application/json'},
+      body:JSON.stringify({items:[{id:430964873,variant_id:5292830954,quantity:1,unit_amount:1}]})});
+    assert.equal(start.status,200);assert.equal((await start.json()).url,'https://checkout.stripe.com/c/pay/cs_test_LINUXFIXTURE');
+    assert.equal(start.headers.get('set-cookie'),'__Secure-lj-checkout-receipt=; HttpOnly; Secure; SameSite=Lax; Path=/api/checkout-receipt; Max-Age=0',
+      'hosted checkout may only expire the existing receipt cookie; no nonempty receipt or embedded draft cookie');
+    assert.equal(stripeFixtureCalls,1);assert.equal(transports,0);
     const parityDifferences=[];
     for(const method of ['HEAD','OPTIONS']){
       for(const route of ['/api/get-products','/api/meta-catalog','/api/webhook','/api/printful-events',

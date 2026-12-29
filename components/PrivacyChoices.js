@@ -30,8 +30,13 @@ export default function PrivacyChoices() {
     {open && <section className="privacy-choice-banner" aria-label="Cookie choices">
       <div className="privacy-choice-copy">
         <strong>YOUR PRIVACY. YOUR CALL.</strong>
-        <p>{signal ? 'Your browser privacy signal is on. Optional Meta tracking stays off.' :
-          'Allow Meta cookies to measure visits and shopping activity and support personalized ads. Optional tracking stays off unless you allow it.'} <Link href="/privacy">Privacy details</Link></p>
+        <p>
+          {signal ? 'Your browser privacy signal is on. Optional Meta tracking stays off.' : <>
+            <span className="privacy-full">Allow Meta cookies to measure visits and shopping activity and support personalized ads. Optional tracking stays off unless you allow it.</span>
+            <span className="privacy-brief">Allow Meta cookies to measure visits and shopping activity and personalize ads?</span>
+          </>}{' '}
+          <Link href="/privacy">Privacy details</Link>
+        </p>
       </div>
       <div className="privacy-choice-actions">
         <button type="button" onClick={() => choose('denied')}>{signal ? 'Keep tracking off' : 'Decline optional'}</button>

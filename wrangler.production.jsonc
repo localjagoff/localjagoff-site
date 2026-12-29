@@ -16,7 +16,11 @@
   "durable_objects": {"bindings": [{"name": "COMMERCE_EXECUTOR", "class_name": "CommerceExecutor"}]},
   "migrations": [{"tag": "commerce-executor-v1", "new_sqlite_classes": ["CommerceExecutor"]}],
   "d1_databases": [{"binding": "PUBLIC_CATALOG_DB", "database_name": "localjagoff-catalog-production", "database_id": "a96e419e-b04e-4e62-98dc-f174a3c5c878"}],
+  "keep_vars": true,
   "vars": {
+    "STRIPE_NORMAL_CHECKOUT_ENABLED": "true",
+    "PA_TAX_ENABLED": "true",
+    "WANTED_ENABLED": "true",
     "CLOUDFLARE_WORKER_NAME": "localjagoff-production",
     "COMMERCE_PRODUCTION_WORKER": "localjagoff-production",
     "COMMERCE_ENV": "production",

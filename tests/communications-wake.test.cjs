@@ -96,7 +96,7 @@ test('read-only native review probe expires, cannot run in production and become
     assert.equal(reads,2);
   }finally{f.db.close();}
 });
-test('Neon next-due query includes future jobs, expired send leases and event work only',async()=>{
+test('Neon next-due query includes future jobs, expired send leases and both fallback and event work',async()=>{
   const db=new PGlite();
   try{
     await db.exec(`SET timezone='UTC';
@@ -110,6 +110,8 @@ test('Neon next-due query includes future jobs, expired send leases and event wo
       ('held','2000-01-01',NULL),('sending',NULL,'2029-01-01');
       INSERT INTO comm_orders VALUES (1,true,'event','2000-01-01',NULL),
       (2,false,'fallback','2000-01-01',NULL),(3,false,'event','2028-01-01','2031-01-01');`);
+    assert.equal(new Date(await store.nextFastDue()).toISOString(),'2000-01-01T00:00:00.000Z');
+    await db.exec('UPDATE comm_orders SET lifecycle_complete=true WHERE printful_id=2');
     assert.equal(new Date(await store.nextFastDue()).toISOString(),'2029-01-01T00:00:00.000Z');
     await db.exec("UPDATE comm_orders SET reconcile_lease_until=NULL WHERE printful_id=3");
     assert.equal(new Date(await store.nextFastDue()).toISOString(),'2028-01-01T00:00:00.000Z');

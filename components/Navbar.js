@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Menu, X, ShoppingBag, Plus, Minus, ArrowRight, Trash2 } from 'lucide-react';
 import { startCheckout } from '../lib/checkout';
-import { CATEGORIES, money } from '../lib/storefront.cjs';
+import { DEPARTMENTS, money } from '../lib/storefront.cjs';
 import { SHIPPING_CHARGE, FREE_SHIPPING_CALLOUT, shippingQuote } from '../lib/shipping-policy.cjs';
 import FreeShippingProgress from './FreeShippingProgress';
 
@@ -65,10 +65,10 @@ export default function Navbar({ checkoutCoupon = null }) {
       <div className="store-nav-inner store-container">
         <button ref={menuButton} className="icon-button nav-menu-button" type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={23} /> : <Menu size={23} />}</button>
         <Link href="/" className="wordmark" aria-label="Local Jagoff home">LOCAL JAGOFF<span className="brand-period">.</span></Link>
-        <nav className="store-desktop-nav" aria-label="Main navigation">{CATEGORIES.map(category => <Link key={category.key} href={category.href} aria-current={router.pathname === category.href ? 'page' : undefined}>{category.label}</Link>)}</nav>
+        <nav className="store-desktop-nav" aria-label="Main navigation">{DEPARTMENTS.map(category => <Link key={category.key} href={category.href} aria-current={router.pathname === category.href ? 'page' : undefined}>{category.label}</Link>)}<Link href="/yinz-asked-for-it" className="yinz-link" aria-current={router.pathname === '/yinz-asked-for-it' ? 'page' : undefined}>Yinz Asked For It</Link></nav>
         <button className="icon-button bag-trigger" type="button" aria-label={`Open cart, ${totalItems} items`} onClick={() => setOpen(true)}><ShoppingBag size={22} /><span>{totalItems}</span></button>
       </div>
-      {menuOpen && <nav className="store-mobile-nav" id="mobile-navigation" aria-label="Mobile navigation">{CATEGORIES.map(category => <Link key={category.key} href={category.href} onClick={() => setMenuOpen(false)}>{category.label}<ArrowRight size={20} /></Link>)}<Link href="/whats-a-jagoff">The story</Link><Link href="/arcade">The arcade</Link><Link href="/contact">Contact & support</Link></nav>}
+      {menuOpen && <nav className="store-mobile-nav" id="mobile-navigation" aria-label="Mobile navigation">{DEPARTMENTS.map(category => <Link key={category.key} href={category.href} aria-current={router.pathname === category.href ? 'page' : undefined} onClick={() => setMenuOpen(false)}>{category.label}<ArrowRight size={20} /></Link>)}<Link href="/yinz-asked-for-it" className="yinz-link" onClick={() => setMenuOpen(false)}>Yinz Asked For It<ArrowRight size={20} /></Link><Link href="/whats-a-jagoff">The story</Link><Link href="/arcade">The arcade</Link><Link href="/contact">Contact & support</Link></nav>}
     </header>
     <dialog ref={drawer} className="cart-dialog" aria-labelledby="cart-dialog-title" onCancel={() => setOpen(false)} onClose={() => setOpen(false)} onClick={event => { if (event.target === drawer.current) { const rect = drawer.current.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right) setOpen(false); } }}>
       <div className="bag-heading"><div><p className="store-eyebrow">Good choices.</p><h2 id="cart-dialog-title">Your cart <span>({totalItems})</span></h2></div><button type="button" className="icon-button" aria-label="Close cart" onClick={() => setOpen(false)}><X size={24} /></button></div>

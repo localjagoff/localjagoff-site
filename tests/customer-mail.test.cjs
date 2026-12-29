@@ -17,6 +17,8 @@ test("paid confirmation has the full authoritative money breakdown and human rep
   for (const text of ["LJ-test-reference", "Test tee", "Qty 2", "Items: $56.00", "Discount: -$10.00", "Shipping: $5.99", "Tax: $3.00", "Total paid: $54.99", "Test address"]) assert.ok(result.text.includes(text), text);
   assert.match(result.html, /LOCAL JAGOFF/);
   assert.doesNotMatch(result.text, /Printful|draft/);
+  assert.match(result.text, /Payment received\. Your order is confirmed and being prepared\. We’ll send you another email as soon as your order ships with tracking information\./);
+  assert.doesNotMatch(result.text,/moves into production|in our queue to be prepared/);
 });
 
 test("unpaid, non-USD and inconsistent total confirmations fail closed", () => {
@@ -62,9 +64,13 @@ test("shipment wording is package-specific and supports split shipments", () => 
     estimated_delivery: { from_date: "2026-09-08", to_date: "2026-09-12" },
   });
   assert.match(result.text, /this package only/);
-  assert.match(result.text, /2026-09-12/);
+  assert.match(result.text, /Estimated delivery: 09\/08\/2026 \u2013 09\/12\/2026/);
+  assert.doesNotMatch(result.text, /2026-09-/);
   assert.match(result.text, /not a delivery confirmation/);
-  assert.match(result.text, /USPS: TEST/);
+  assert.match(result.text, /Order: LJ-test/);
+  assert.match(result.text, /Carrier: USPS/);
+  assert.match(result.text, /Tracking number: TEST/);
+  assert.match(result.html, /href="https:\/\/tools.usps.com\/go\/TrackConfirmAction\?tLabels=TEST">TRACK THIS PACKAGE<\/a>/);
   assert.match(result.text, /Test tee \| Qty 1/);
   assert.doesNotMatch(JSON.stringify(result), /printful/i);
 });
@@ -76,14 +82,157 @@ test("unsafe tracking and review links cannot become links in mail", () => {
   assert.throws(() => mail.reviewEmail({ email: "buyer@example.com" }, "https://www.localjagoff.com@attacker.example/review"));
 });
 
-test("processing and review copy is clear, optional, and not an upsell", () => {
+test("review copy is clear, optional, and not an upsell", () => {
   const order = { email: "buyer@example.com", reference: "LJ-test" };
-  assert.match(mail.processingEmail(order).text, /moved into production/);
   const review = mail.reviewEmail(order, "https://www.localjagoff.com/review#test-fixture");
-  assert.match(review.text, /Leaving a review is optional/);
-  assert.match(review.text, /Still waiting/);
+  assert.equal(review.subject, 'How did your Local Jagoff order work out?');
+  assert.equal(review.reply_to, 'hello@localjagoff.com');
+  for (const body of [review.html,review.text]) {
+    assert.ok(body.includes('GIVE US THE REAL REVIEW.'));
+    assert.ok(body.includes('Order LJ-test'));
+    assert.ok(body.includes('Thanks for making Local Jagoff part of your rotation. How did everything work out? A quick rating or honest review helps the next jagoff know what they’re getting.'));
+    assert.ok(body.includes('REVIEW YOUR ORDER'));
+    assert.ok(body.includes('https://www.localjagoff.com/review#test-fixture'));
+    assert.equal(body.split('Questions about your order? Just reply to this email.').length-1,1);
+    assert.doesNotMatch(body,/Still waiting|How’s your Local Jagoff gear|REVIEW YOUR GEAR|Leaving a review is optional/);
+  }
   assert.doesNotMatch(review.text, /discount|coupon|five.star/i);
-  assert.doesNotMatch(JSON.stringify([mail.processingEmail(order),review]), /printful/i);
+  assert.doesNotMatch(JSON.stringify(review), /printful/i);
+});
+
+test("final delivery mail is upbeat, package-safe, and uses only the approved review link", () => {
+  const order={email:'buyer@example.com',reference:'LJ-test'};
+  const shipment={id:84385841,shipment_status:'shipped',delivery_status:'delivered',
+    shipped_at:'2026-09-25T06:53:00Z',delivered_at:'2026-09-28T16:04:00Z'};
+  const url='https://www.localjagoff.com/review#'+'a'.repeat(64);
+  const mailWithReview=mail.deliveryEmail(order,shipment,url,true);
+  assert.equal(mailWithReview.subject,'Your Local Jagoff package has landed 🖤💛');
+  assert.equal(mailWithReview.reply_to,'hello@localjagoff.com');
+  for(const body of [mailWithReview.html,mailWithReview.text]) {
+    assert.match(body,/IT’S HERE, JAGOFF\./);
+    assert.match(body,/Order LJ-test/);
+    assert.match(body,/Your Local Jagoff package was delivered on 09\/28\/2026\./);
+    assert.match(body,/Time to crack it open\. We hope you love everything and it looks even better in person\./);
+    assert.match(body,/Once you’ve had a chance to check it out, we’d love to hear what you think\./);
+    assert.match(body,/LEAVE A REVIEW|Leave a review:/);
+    assert.match(body,/Questions about your order\? Just reply to this email\./);
+    assert.match(body,/localjagoff\.com/);
+    assert.doesNotMatch(body,/missing|damaged|not what you expected|Questions\? Reply to this email or contact/i);
+    assert.equal((body.match(/Questions about your order\?/g)||[]).length,1);
+  }
+  assert.match(mailWithReview.html,/>LEAVE A REVIEW<\/a>/);
+  assert.match(mailWithReview.text,/Leave a review: https:\/\/www\.localjagoff\.com\/review#/);
+  assert.doesNotMatch(JSON.stringify(mailWithReview),/84385841|printful/i);
+  const finalWithoutReview=mail.deliveryEmail(order,shipment,null,true);
+  assert.equal(finalWithoutReview.subject,mailWithReview.subject);
+  assert.match(finalWithoutReview.text,/Time to crack it open/);
+  assert.doesNotMatch(finalWithoutReview.html+finalWithoutReview.text,/LEAVE A REVIEW|review#/);
+  const partial=mail.deliveryEmail(order,shipment);
+  assert.equal(partial.subject,'A Local Jagoff package has landed 🖤💛');
+  for(const body of [partial.html,partial.text]) {
+    assert.match(body,/PACKAGE DELIVERED\./);
+    assert.match(body,/One of your Local Jagoff packages was delivered on 09\/28\/2026\./);
+    assert.match(body,/One down\. If the rest of your order is traveling separately, we’ll keep you posted as each package moves\./);
+    assert.match(body,/Questions about your order\? Just reply to this email\./);
+    assert.doesNotMatch(body,/everything|LEAVE A REVIEW|REVIEW YOUR GEAR|review#|Questions\? Reply to this email or contact/i);
+  }
+  assert.throws(()=>mail.deliveryEmail(order,shipment,url),/review_requires_whole_order_delivery/);
+  assert.throws(()=>mail.deliveryEmail(order,{...shipment,delivered_at:'2099-09-29T16:04:00Z'}),/delivery_not_confirmed/);
+  assert.throws(()=>mail.deliveryEmail(order,shipment,'https://attacker.example/review',true),/invalid_review_destination/);
+});
+
+test('future final and partial delivery mail uses only a safe provider delivery-details URL',()=>{
+  const order={email:'buyer@example.com',reference:'LJ-test'};
+  const shipment={shipment_status:'shipped',delivery_status:'delivered',
+    shipped_at:'2026-09-25T06:53:00Z',delivered_at:'2026-09-28T16:04:00Z',
+    carrier:'OnTrac Ground',tracking_number:'PRIVATE-TRACKING-NUMBER',
+    tracking_url:'https://tracking.example.test/package?id=42&view=delivery'};
+  const reviewUrl='https://www.localjagoff.com/review#'+'a'.repeat(64);
+  for(const [result,final] of [[mail.deliveryEmail(order,shipment,reviewUrl,true),true],
+    [mail.deliveryEmail(order,shipment),false]]){
+    assert.match(result.html,/Delivered by OnTrac Ground/);
+    assert.match(result.text,/Delivered by OnTrac Ground/);
+    assert.match(result.html,/VIEW DELIVERY DETAILS<\/a>/);
+    assert.match(result.html,/href="https:\/\/tracking\.example\.test\/package\?id=42&amp;view=delivery"/);
+    assert.match(result.text,/Delivery details: https:\/\/tracking\.example\.test\/package\?id=42&view=delivery/);
+    assert.doesNotMatch(result.html,/PRIVATE-TRACKING-NUMBER/);
+    assert.equal(result.html.includes('LEAVE A REVIEW'),final);
+  }
+  for(const tracking_url of ['http://tracking.example.test/package','javascript:alert(1)',undefined]){
+    const result=mail.deliveryEmail(order,{...shipment,tracking_url,carrier:null});
+    assert.doesNotMatch(result.html,/VIEW DELIVERY DETAILS|Delivered by|tracking\.example\.test/);
+    assert.doesNotMatch(result.text,/Delivery details:|Delivered by|tracking\.example\.test/);
+  }
+});
+
+test('owner review mail is private, escaped, and does not add a BCC',async()=>{
+  const payload=mail.ownerReviewEmail({displayName:'Fixture Owner',rating:2,text:'Needs <work> & care.',
+    socialShareConsent:false},'Actual Purchased Tee');
+  assert.equal(payload.subject,'New Local Jagoff review awaiting approval');
+  assert.deepEqual(payload.to,['hello@localjagoff.com']);
+  assert.match(payload.html,/NEW REVIEW TO CHECK OUT/);
+  assert.match(payload.html,/Fixture Owner left a 2\/5 review/);
+  assert.match(payload.html,/Actual Purchased Tee/);
+  assert.match(payload.html,/Needs &lt;work&gt; &amp; care/);
+  assert.match(payload.html,/Social media permission: No/);
+  assert.match(payload.html,/REVIEW &amp; MODERATE/);
+  assert.match(payload.html,/href="https:\/\/www\.localjagoff\.com\/admin\/reviews"/);
+  assert.doesNotMatch(JSON.stringify(payload),/buyer@example|shipping address|review#|stripe|payment/i);
+  assert.match(mail.ownerReviewEmail({displayName:'Fixture',rating:5,text:'',socialShareConsent:true},
+    'Actual Mug').text,/Review: Rating only[\s\S]*Social media permission: Yes/);
+  let envelope;
+  await mail.sendViaResend(payload,'owner-review/00000000-0000-4000-8000-000000000001',{
+    env:{VERCEL_ENV:'production',CUSTOMER_EMAIL_ENABLED:'true',RESEND_API_KEY:'fixture',
+      CUSTOMER_EMAIL_BCC:'hello@localjagoff.com'},
+    fetchImpl:async(_url,options)=>{envelope=JSON.parse(options.body);return {ok:true,status:200,
+      json:async()=>({id:'00000000-0000-4000-8000-000000000002'})};}});
+  assert.deepEqual(envelope.to,['hello@localjagoff.com']);
+  assert.equal(envelope.bcc,undefined);
+});
+
+test("shipment dates handle single bounds, equal bounds and invalid calendar dates", () => {
+  for (const [eta, expected] of [
+    [{from_date:'2026-09-29'}, '09/29/2026'],
+    [{to_date:'2026-10-01'}, '10/01/2026'],
+    [{from_date:'2026-09-29',to_date:'2026-09-29'}, '09/29/2026'],
+    [{from_date:'2028-02-29'}, '02/29/2028'],
+    [{from_date:'2026-02-29',to_date:'not a date'}, null],
+    [{from_date:'2026-13-01'}, null],
+  ]) {
+    const shipment={id:84385841,carrier:'OnTrac Ground',tracking_number:'TEST',estimated_delivery:eta};
+    const original=JSON.stringify(shipment);
+    const result=mail.shipmentEmail({email:'buyer@example.com',reference:'LJ-test'},shipment);
+    for(const body of [result.html,result.text]) {
+      if(expected)assert.ok(body.includes(`Estimated delivery: ${expected}.`));
+      else assert.doesNotMatch(body,/Estimated delivery:/);
+      assert.doesNotMatch(body,/84385841/);
+      assert.match(body,/Carrier: OnTrac Ground/);
+    }
+    assert.equal(JSON.stringify(shipment),original);
+  }
+});
+test('only customer lifecycle email receives a hidden owner BCC',async()=>{
+  const env={VERCEL_ENV:'production',CUSTOMER_EMAIL_ENABLED:'true',RESEND_API_KEY:'unit-test-only',CUSTOMER_EMAIL_BCC:'owner@example.com'};
+  const bodies=[];
+  const fetchImpl=async(url,options)=>{bodies.push(JSON.parse(options.body));return {ok:true,status:200,json:async()=>({id:'00000000-0000-0000-0000-000000000001'})};};
+  const order={email:'buyer@example.com',reference:'LJ-test'};
+  const customer=[['receipt/LJ-test',mail.orderConfirmation(paid())],
+    ['shipment/LJ-test/1',mail.shipmentEmail(order,{id:1,shipment_status:'shipped',carrier:'OnTrac',tracking_number:'TEST'})],
+    ['delivery/LJ-test/1',mail.deliveryEmail(order,{id:1,shipment_status:'shipped',delivery_status:'delivered',
+      shipped_at:'2026-09-25T06:53:00Z',delivered_at:'2026-09-28T16:04:00Z'})],
+    ['review/LJ-test',mail.reviewEmail(order,'https://www.localjagoff.com/review#test')]];
+  for(const [key,payload] of customer)await mail.sendViaResend(payload,key,{env,fetchImpl});
+  for(const body of bodies){
+    assert.deepEqual(body.bcc,['owner@example.com']);
+    assert.deepEqual(body.to,['buyer@example.com']);
+    assert.equal(body.cc,undefined);
+  }
+  const fallbackEnv={...env};delete fallbackEnv.CUSTOMER_EMAIL_BCC;
+  for(const [key,payload] of customer)await mail.sendViaResend(payload,key,{env:fallbackEnv,fetchImpl});
+  for(const body of bodies.slice(4))assert.deepEqual(body.bcc,['hello@localjagoff.com']);
+  await mail.sendViaResend(mail.contactEmail({name:'Visitor',email:'visitor@example.com',topic:'other',message:'Hi'}),'contact/fixture',{env,fetchImpl});
+  await mail.sendViaResend({...customer[0][1],to:['hello@localjagoff.com']},'owner/LJ-test',{env,fetchImpl});
+  assert.equal(bodies[8].bcc,undefined);assert.equal(bodies[9].bcc,undefined);
 });
 
 test("transactional sending fails closed in TEST/Preview/disabled environments", async () => {

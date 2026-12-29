@@ -1,6 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
+const fs=require('node:fs');
 const {Readable}=require('node:stream');
 const {createContactHandler}=require('../lib/contact-handler.cjs');
 const {challenge}=require('../lib/contact-security.cjs');
@@ -88,19 +89,82 @@ test('review mail rechecks live eligibility and suppresses refund or defers wait
   for(const [reason,status] of [['payment_not_clear','suppressed'],['waiting','pending']]){
     const f=queueFixture({kind:'review',order_ref:'fixture'});await deliver(f.store,{...f.options,send:forbidden,beforeReview:async()=>({eligible:false,reason})});assert.equal(f.finishes[0][1],status);
   }
-  const f=queueFixture({kind:'review'});await deliver(f.store,{...f.options,send:forbidden,beforeReview:async()=>{throw new Error('offline');}});assert.equal(f.finishes[0][2].error,'review_check_unavailable');
+  const f=queueFixture({kind:'review'});await deliver(f.store,{...f.options,send:forbidden,beforeReview:async()=>{throw new Error('offline');}});assert.equal(f.finishes[0][2].error,'review_check_unavailable:1');
 });
 test('review input binds numeric purchased products and rejects rating/name injection',()=>{
   const valid={productId:430697388,rating:1,displayName:'Fixture',text:'Honest negative review.'};
   assert.equal(reviewInput(valid).rating,1);
-  for(const update of [{rating:0},{rating:6},{productId:'430697388'},{displayName:'<script>'},{displayName:'a\r\nb'},{text:'x'.repeat(2001)}])assert.throws(()=>reviewInput({...valid,...update}));
+  assert.equal(reviewInput(valid).socialShareConsent,false);
+  assert.equal(reviewInput({...valid,socialShareConsent:true}).socialShareConsent,true);
+  for(const update of [{rating:0},{rating:6},{productId:'430697388'},{displayName:'<script>'},{displayName:'a\r\nb'},{text:'x'.repeat(2001)},{socialShareConsent:'on'}])assert.throws(()=>reviewInput({...valid,...update}));
+});
+test('all ratings can submit independent optional social-use consent',async()=>{
+  const inserts=[];
+  const store={query:async(sql,args)=>{
+    if(sql.includes('comm_take_rate'))return [{allowed:true}];
+    if(sql.includes('FROM comm_orders'))return [{reference:'private-order',items:[{productId:430697388,name:'Fixture gear'}]}];
+    if(sql.includes('INSERT INTO comm_reviews')){inserts.push({sql,args});return [{id:'fixture'}];}
+    return [];
+  }};
+  const handler=createReviewsHandler({env,storeFactory:()=>store});
+  for(const rating of [1,2,3,4,5])for(const consent of [false,true]){
+    const res=response();await handler(request({action:'submit',token:'a'.repeat(64),productId:430697388,
+      rating,displayName:'Fixture',text:'Honest review.',socialShareConsent:consent}),res);
+    assert.equal(res.code,201);assert.equal(res.body.status,'pending_moderation');
+  }
+  assert.equal(inserts.length,10);
+  for(const {sql,args} of inserts){assert.match(sql,/social_share_consent/);assert.equal(args[6],Boolean(args[6]));}
+  assert.deepEqual(inserts.map(({args})=>[args[3],args[6]]),[1,2,3,4,5].flatMap(r=>[[r,false],[r,true]]));
+});
+test('review success always offers the verified Facebook Page and consent starts unchecked',()=>{
+  const source=fs.readFileSync(require.resolve('../pages/review.js'),'utf8');
+  const success=source.split('lastSubmitted!==null&&')[1]?.split('{hasUnreviewed')[0];
+  assert.ok(success);
+  assert.match(success,/APPRECIATE THE HONESTY/);
+  assert.match(success,/https:\/\/www\.facebook\.com\/profile\.php\?id=61588908282648/);
+  assert.doesNotMatch(success,/rating\s*[=!<>]/);
+  assert.match(source,/consent:false/);
+  assert.match(source,/type="checkbox" checked=\{draft\.consent\}/);
+  assert.match(source,/socialShareConsent:draft\.consent/);
+  assert.doesNotMatch(source,/facebook\.com\/sharer|graph\.facebook\.com/);
+});
+test('review page shows each purchased item without a dropdown and keeps per-item draft state',()=>{
+  const source=fs.readFileSync(require.resolve('../pages/review.js'),'utf8');
+  const css=fs.readFileSync(require.resolve('../styles/Contact.module.css'),'utf8');
+  assert.match(source,/WHAT’D YOU THINK\?/);
+  assert.match(source,/Review anything from your order\./);
+  assert.doesNotMatch(source,/<select|Your gear|Choose a product/);
+  assert.equal((source.match(/Public name<input/g)||[]).length,1);
+  assert.match(source,/maxLength=\{40\} required placeholder="First name or nickname"/);
+  assert.match(source,/products\.map\(p=>/);
+  assert.match(source,/drafts\[p\.id\]\|\|emptyDraft\(\)/);
+  assert.match(source,/name=\{`rating-\$\{p\.id\}`\}/);
+  assert.match(source,/updateDraft\(p\.id,\{rating:n\}\)/);
+  assert.match(source,/hidden=\{!draft\.expanded\}/);
+  assert.match(source,/updateDraft\(p\.id,\{expanded:!draft\.expanded\}\)/);
+  assert.match(source,/value=\{draft\.comment\}/);
+  assert.match(source,/text:draft\.comment/);
+  assert.match(source,/maxLength=\{2000\}/);
+  assert.match(source,/Add a comment \(optional\)/);
+  assert.match(source,/Tell us more/);
+  assert.match(source,/What did you like\? Anything we should know\?/);
+  assert.match(source,/I give Local Jagoff permission to share my review on social media\./);
+  assert.match(source,/Optional\. This won’t affect your review\./);
+  assert.match(source,/updateDraft\(p\.id,\{consent:e\.target\.checked\}\)/);
+  assert.match(source,/productId:product\.id,rating:draft\.rating,displayName:publicName,text:draft\.comment,socialShareConsent:draft\.consent/);
+  assert.match(source,/setProducts\(current=>current\.map\(p=>p\.id===product\.id\?\{\.\.\.p,submitted:true\}:p\)\)/);
+  assert.match(source,/p\.submitted\?<div className=\{styles\.receivedState\}/);
+  assert.match(source,/REVIEW RECEIVED/);
+  assert.match(source,/disabled=\{!draft\.rating\|\|sendingProduct!==null\}/);
+  assert.match(css,/\.rating label \{[^}]*height: 52px/);
+  assert.match(css,/@media \(max-width: 760px\) \{[^}]*\.reviewIntro/);
 });
 test('review link is private, purchase-bound, revoked on suppression, and always pending moderation',async()=>{
   const queries=[];let revoked=false;
   const store={query:async(sql,args)=>{queries.push(sql);
     if(sql.includes('comm_take_rate'))return [{allowed:true}];
     if(sql.includes('FROM comm_orders')){assert.match(sql,/suppress_reviews=false/);return revoked?[]:[{reference:'private-order',items:[{productId:430697388,name:'Fixture gear'}]}];}
-    if(sql.startsWith('INSERT'))return [{id:'fixture'}];return [];
+    if(sql.includes('INSERT INTO comm_reviews'))return [{id:'fixture'}];return [];
   }};
   const handler=createReviewsHandler({env,storeFactory:()=>store});
   let res=response();await handler(request({action:'open',token:'a'.repeat(64)}),res);assert.equal(res.code,200);assert.doesNotMatch(JSON.stringify(res.body),/private-order|email|token/);
@@ -110,7 +174,7 @@ test('review link is private, purchase-bound, revoked on suppression, and always
 });
 test('public reviews query approved rows only, rate limits apply, and CSRF cannot consume an invite',async()=>{
   let sql;const store={query:async q=>{if(q.includes('comm_take_rate'))return [{allowed:true}];sql=q;return [];}};
-  let res=response();await createReviewsHandler({env,storeFactory:()=>store})({...request(),method:'GET',query:{productId:'430697388'}},res);assert.equal(res.code,200);assert.match(sql,/status='approved'/);assert.doesNotMatch(sql,/email|order_ref/);
+  let res=response();await createReviewsHandler({env,storeFactory:()=>store})({...request(),method:'GET',query:{productId:'430697388'}},res);assert.equal(res.code,200);assert.match(sql,/status='approved'/);assert.doesNotMatch(sql,/email|order_ref|social_share_consent/);
   res=response();await createReviewsHandler({env,storeFactory:()=>({query:async()=>[{allowed:false}]})})(request({}),res);assert.equal(res.code,429);
   const req=request({});req.headers.origin='https://attacker.test';res=response();await createReviewsHandler({env,storeFactory:forbidden})(req,res);assert.equal(res.code,403);
 });
@@ -137,15 +201,26 @@ function serviceFixture(){
   }});
   return {service,reference,queued,dispatched,queries,gets,session,order,shipments,saved};
 }
-test('split shipment reconciliation is GET-only and bulk-queues packages with stable keys without inline sends',async()=>{
+test('split shipment reconciliation is GET-only and queues shipment and delivery jobs without inline sends',async()=>{
   const f=serviceFixture();await f.service.reconcile(f.reference);await f.service.reconcile(f.reference);
-  assert.equal(f.queued.size,2);assert.equal(f.dispatched.length,0);
-  for(const {payload} of f.queued.values())assert.match(payload.text,/package only/);
+  assert.equal(f.queued.size,4);assert.equal(f.dispatched.length,0);
+  assert.equal([...f.queued.keys()].filter(k=>k.startsWith('shipment/')).length,2);
+  assert.equal([...f.queued.keys()].filter(k=>k.startsWith('delivery/')).length,2);
+  for(const [key,{payload}] of f.queued)assert.match(payload.text,key.startsWith('shipment/')?/package only/:/delivered on/);
+  assert.match(f.queued.get(`delivery/${f.reference}/1`).payload.text,/One of your Local Jagoff packages was delivered/);
+  assert.doesNotMatch(f.queued.get(`delivery/${f.reference}/1`).payload.text,/everything|Leave a review:/);
+  assert.match(f.queued.get(`delivery/${f.reference}/2`).payload.text,/Time to crack it open/);
   assert.equal(f.gets.length,6);assert.ok(f.queries.some(q=>q.sql.includes('WITH queued')));
 });
-test('processing requires actual inprocess; refund/return suppresses reviews before new notifications',async()=>{
-  const f=serviceFixture();f.order.status='inprocess';f.shipments.length=0;await f.service.reconcile(f.reference);assert.equal(f.queued.size,1);assert.equal([...f.queued.values()][0].kind,'processing');
+test('inprocess never creates customer mail; refund/return suppresses reviews before new notifications',async()=>{
+  const f=serviceFixture();f.order.status='inprocess';f.shipments.length=0;await f.service.reconcile(f.reference);assert.equal(f.queued.size,0);
   const g=serviceFixture();g.session.payment_intent.latest_charge.refunded=true;await g.service.reconcile(g.reference);assert.equal(g.queued.size,0);assert.ok(g.queries.some(q=>q.sql.includes("status='suppressed'")));
+});
+test('a previously queued processing email is suppressed without provider access',async()=>{
+  const f=queueFixture({key:'processing/LJfixture',kind:'processing'});
+  const result=await deliver(f.store,{...f.options,send:forbidden});
+  assert.equal(result.outcome,'processing_email_retired');
+  assert.equal(f.finishes[0][1],'suppressed');assert.equal(f.marked,0);
 });
 test('notification service refuses Preview before provider reads',async()=>{
   const service=createService({env:{VERCEL_ENV:'preview'},store:{order:forbidden},stripe:forbidden,fetchImpl:forbidden});await assert.rejects(service.reconcile('fixture'),/live_communication/);
@@ -157,6 +232,22 @@ test('paid receipt uses authoritative totals; historical uncertain receipts are 
   await service.recordPaid({session,event:{livemode:true},reference:'LJfixture'});assert.equal(records[0].receiptUncertain,false);assert.match(records[0].payload.text,/Total paid: \$35\.99/);
   session.metadata.printful_order_id='123';await service.recordPaid({session,event:{livemode:true},reference:'LJfixture'});assert.equal(records[1].receiptUncertain,true);
   session.metadata.order_email_sent='true';await service.recordPaid({session,event:{livemode:true},reference:'LJfixture'});assert.equal(records.length,2);
+});
+
+test('PA checkout receipt uses frozen gross items instead of tax-inclusive Stripe line items',async()=>{
+  const session={id:'cs_live_fixture',livemode:true,payment_status:'paid',currency:'usd',amount_subtotal:3000,amount_total:3533,
+    total_details:{amount_shipping:499,amount_tax:334,amount_discount:300},
+    metadata:{store_id:STORE_ID,commerce_version:'3',items:JSON.stringify([[475474870,123,1,3000]])},
+    shipping_details:{name:'Fixture',address:{line1:'1 Synthetic Street',city:'Pittsburgh',state:'PA',country:'US',postal_code:'15201'}},
+    customer_details:{email:'fixture@example.com'},localTaxQuote:{items:[{name:'Fixture item',quantity:1,unit_amount:3000}]}};
+  const records=[];
+  const service=createService({env:{VERCEL_ENV:'production'},
+    store:{order:async()=>null,hasJob:async()=>false,startOwner:async()=>{},recordPaid:async data=>records.push(data)},
+    stripe:{checkout:{sessions:{listLineItems:forbidden}}},dispatch:async()=>{}});
+  await service.recordPaid({session,event:{livemode:true},reference:'LJfixture'});
+  assert.equal(records.length,1);
+  assert.match(records[0].payload.text,/Fixture item.*\$30\.00/);
+  assert.match(records[0].payload.text,/Total paid: \$35\.33/);
 });
 
 test('moderation and scheduler independently reject unauthenticated requests before storage/provider access',async()=>{

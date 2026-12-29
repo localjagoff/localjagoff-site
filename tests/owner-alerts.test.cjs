@@ -40,18 +40,18 @@ test('paid owner warning is durable before receipt validation or Printful access
 test('duplicate paid callback does not recreate receipts or owner jobs',async()=>{
   const saved=session();const summary=paidSummary(saved,'LJfixture');
   const service=createService({env:{VERCEL_ENV:'production'},stripe:forbidden,dispatch:forbidden,
-    store:{order:async()=>({owner_summary:summary}),hasJob:async()=>true,startOwner:forbidden,recordPaid:forbidden}});
+    store:{order:async()=>({session_id:saved.id,owner_summary:summary}),hasJob:async()=>true,startOwner:forbidden,recordPaid:forbidden}});
   await service.recordPaid({session:saved,event:{livemode:true},reference:'LJfixture'});
 });
 test('owner outcome dispatch uses stable order keys and remains durable during sender failure',async()=>{
   const saved=session(),summary=paidSummary(saved,'LJfixture'),calls=[];
   const service=createService({env:{VERCEL_ENV:'production'},stripe:forbidden,fetchImpl:forbidden,
     dispatch:async(s,{key})=>{calls.push(key);throw new Error('sender offline');},
-    store:{order:async()=>({owner_summary:summary}),hasJob:async()=>true,
+    store:{order:async()=>({session_id:saved.id,owner_summary:summary}),hasJob:async()=>true,
       link:async()=>calls.push('linked'),resolveOwner:async(ref,normal,recovery)=>{
         assert.match(normal.subject,/PAID ORDER/);assert.match(recovery.subject,/RECOVERED/);calls.push('resolved');
       },expediteOwner:async()=>calls.push('expedited')}});
-  await service.recordLinked({reference:'LJfixture',order:{id:123,status:'draft'}});
+  await service.recordLinked({reference:'LJfixture',session:saved,order:{id:123,status:'draft'}});
   await service.recordFailed({reference:'LJfixture',session:saved,event:{livemode:true}});
   assert.deepEqual(calls,['linked','resolved','owner/LJfixture','owner-recovery/LJfixture','expedited','owner/LJfixture']);
 });

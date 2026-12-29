@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { CATEGORIES, SMALL_GOODS, inCategory, inSmallCategory, sortCatalog, displayName, money } = require('../lib/storefront.cjs');
+const { CATEGORIES, DEPARTMENTS, SMALL_GOODS, inCategory, inSmallCategory, sortCatalog, displayName, money } = require('../lib/storefront.cjs');
 
 test('the new drop leads featured order without changing other products or explicit sorting', () => {
   const { FEATURED_PRODUCT_IDS } = require('../lib/storefront.cjs');
@@ -35,10 +35,17 @@ test('older tees use existing clean original primary images and preserve seconda
   }
 });
 
-test('merchandise navigation includes permanent small-goods architecture', () => {
-  assert.deepEqual(CATEGORIES.map(category => category.href), ['/tees','/hoodies','/hats','/724','/stuff-nat']);
-  assert.ok(SMALL_GOODS.includes('Keychains'));
-  assert.ok(SMALL_GOODS.includes('Bumper stickers'));
+test('only stocked departments are promoted while old collection routes remain available', () => {
+  assert.deepEqual(DEPARTMENTS.map(item => item.href), ['/tees','/hoodies','/sweatshirts','/hats']);
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const file of ['components/Navbar.js', 'components/StoreFooter.js', 'components/CatalogPage.js', 'pages/index.js']) {
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    assert.match(source, /DEPARTMENTS\.map/);
+    assert.doesNotMatch(source, /['"]\/stuff-nat['"]|['"]\/724['"]/);
+  }
+  assert.deepEqual(CATEGORIES.map(category => category.href), ['/tees','/hoodies','/hats','/sweatshirts','/724','/stuff-nat']);
+  assert.deepEqual(SMALL_GOODS, ['Stickers', 'Keychains', 'Magnets']);
 });
 test('tees include the approved 724 products without inventing small-goods inventory', () => {
   assert.equal(inCategory({category:'724'},'tees'),true);

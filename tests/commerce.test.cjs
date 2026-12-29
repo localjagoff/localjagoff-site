@@ -24,13 +24,17 @@ function checkoutFixture(product = detail(), status = 200) {
   const fetchImpl = async (url) => { calls.push(url); return response(status, product); };
   const sandbox = { module: { exports: {} }, process: { env: { PRINTFUL_API_KEY: "fixture" } }, console: quiet,
     require: (name) => {
+      if (name === 'node:crypto') return require('node:crypto');
       if (name === "stripe") return class { static createFetchHttpClient() { return {}; } checkout = { sessions: {
-        create: async (params) => { sessions.push(params); return { url: "https://checkout.test/session" }; },
+        create: async (params) => { sessions.push(params); return { id:'cs_test_SYNTHETIC_ONLY', url: "https://checkout.test/session" }; },
       } }; promotionCodes = { list: async () => promotions }; };
       if (name.endsWith("commerce-policy.cjs")) return require("../lib/commerce-policy.cjs");
       if (name.endsWith("meta-checkout.cjs")) return require("../lib/meta-checkout.cjs");
       if (name.endsWith("checkout-receipt.cjs")) return require("../lib/checkout-receipt.cjs");
       if (name.endsWith("shipping-policy.cjs")) return require("../lib/shipping-policy.cjs");
+      if (name.endsWith("product-tax.cjs")) return require("../lib/product-tax.cjs");
+      if (name.endsWith("signed-embedded-checkout.cjs")) return require("../lib/signed-embedded-checkout.cjs");
+      if (name.endsWith("wanted-policy.cjs")) return require("../lib/wanted-policy.cjs");
       return { ...commerce, resolveCart: (items, options) => commerce.resolveCart(items, { ...options, fetchImpl }) };
     } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../api/create-checkout-session.js"), "utf8"), sandbox);
@@ -89,9 +93,9 @@ test('deployed-handler shipping ignores client shipping/fulfillment claims and u
   const { createCheckoutHandler } = require('../api/create-checkout-session.js');
   const cases = [
     [[[471744647,1]],495], [[[471744647,3]],0],
-    [[[471744647,1],[429208592,1]],0],
+    [[[471744647,1],[475168585,1]],0],
     [[[471744647,1],[428980566,1]],0],
-    [[[428980566,2]],0], [[[471744647,2],[429208592,2],[428980566,2]],0],
+    [[[428980566,2]],0], [[[471744647,2],[475168585,2],[428980566,2]],0],
   ];
   for (const [cart, expected] of cases) {
     const sessions=[], calls=[];
@@ -248,6 +252,28 @@ test('durable paid notification is registered before Printful; linked callback r
   f.options.recordPaid=async({session,reference})=>{assert.equal(session.payment_status,'paid');assert.equal(reference,externalId(session.id));assert.equal(f.state.fetches.length,0);recorded++;};
   f.options.recordLinked=async({order})=>{assert.equal(order.status,'draft');linked++;};
   await f.run();assert.equal(recorded,1);assert.equal(linked,1);assert.equal(f.state.emails,0);assert.equal(f.state.posts.length,1);
+});
+test('durable create claim prevents a second Printful POST after an ambiguous provider failure',async()=>{
+  const f=fulfillmentFixture();let claimed=false;
+  f.options.claimCreate=async()=>{if(claimed)return false;claimed=true;return true;};
+  f.state.postStatus=500;await assert.rejects(f.run());
+  f.state.postStatus=200;await assert.rejects(f.run());
+  assert.equal(f.state.posts.length,1);assert.equal(f.state.orders.size,0);
+});
+test('legacy uncertain fulfillment metadata cannot trigger a second Printful POST',async()=>{
+  const f=fulfillmentFixture();f.options.claimCreate=async()=>assert.fail('creation claim must not run');
+  f.session.metadata.fulfillment_state='needs_retry_or_review';
+  await assert.rejects(f.run());assert.equal(f.state.posts.length,0);
+});
+test('a verified existing Printful order is linked before Stripe metadata persistence',async()=>{
+  const f=fulfillmentFixture();let linked=0;
+  f.options.recordPaid=async()=>{};
+  f.options.claimCreate=async()=>true;
+  f.options.recordLinked=async()=>{linked++;};
+  f.state.updateFailures=1;
+  await assert.rejects(f.run());
+  assert.equal(linked,1);assert.equal(f.state.posts.length,1);
+  await f.run();assert.equal(linked,2);assert.equal(f.state.posts.length,1);
 });
 test('durable notification persistence failure prevents a new Printful call; TEST skips both callbacks',async()=>{
   const f=fulfillmentFixture();f.options.recordPaid=async()=>{throw new Error('database unavailable');};

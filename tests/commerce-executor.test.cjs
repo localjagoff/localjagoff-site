@@ -91,7 +91,7 @@ test('real SQLite-backed Durable Object RPC and raw webhook adapter execute with
     .map(([key,value])=>[key,{type:'text',value}]));
   env.COMMERCE_EXECUTOR={type:'durable-object',worker:'executor-fixture',exportName:'CommerceExecutor'};
   const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,telemetry:{enabled:false},log:new Log(LogLevel.ERROR),workers:[{
-    config:{name:'executor-fixture',type:'worker',compatibilityDate:'2026-09-07',compatibilityFlags:['nodejs_compat'],env,
+    config:{name:'executor-fixture',compatibilityDate:'2026-09-07',compatibilityFlags:['nodejs_compat'],env,
       exports:{CommerceExecutor:{type:'durable-object',storage:'sqlite'}},
       manifest:{mainModule:'worker.js',modules:{'worker.js':{type:'esm',contents:outputFiles[0].text}}}},
     dev:{outboundService:{type:'fetcher',handler:()=>{requests++;throw Error('External access forbidden');}}}}]});

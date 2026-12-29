@@ -2,9 +2,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 // Assets bypass Next middleware. Only these reviewed public routes may be copied.
 const PUBLIC_ROUTES=Object.freeze([
-  '/', '/724', '/arcade', '/bridge-rage', '/cart', '/contact', '/fry-catcher', '/hats',
+  '/', '/yinz-asked-for-it', '/724', '/arcade', '/bridge-rage', '/cart', '/contact', '/fry-catcher', '/hats',
   '/hoodies', '/jagoff-jump', '/parking-chair-panic', '/pothole-patrol', '/privacy',
-  '/tees', '/terms', '/whats-a-jagoff', '/yinzer-invaders',
+  '/tees', '/sweatshirts', '/terms', '/whats-a-jagoff', '/yinzer-invaders',
 ]);
 
 function planStaticAssets(root){
@@ -28,6 +28,9 @@ function copyStaticAssets({root=path.resolve(__dirname,'..'),env=process.env}={}
     if(copy)fs.copyFileSync(source,target);
     else if(fs.existsSync(target))fs.unlinkSync(target);
   }
+  // Defensive: a reused asset directory must not publish a previously built entry point.
+  const retired=path.join(assets,'wanted.html');
+  if(fs.existsSync(retired))fs.unlinkSync(retired);
   const headers='/*\n  X-Content-Type-Options: nosniff\n'+
     (env.COMMERCE_ENV==='preview'?'  X-Robots-Tag: noindex, nofollow, noarchive\n':'')+
     '/_next/static/*\n  Cache-Control: public, max-age=31536000, immutable\n';

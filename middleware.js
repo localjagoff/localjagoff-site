@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import retiredCustomOrder from "./lib/retired-custom-order-route.cjs";
 
 function safeEqual(a, b) {
   const left = String(a || "");
@@ -28,6 +29,7 @@ function unauthorized() {
 }
 
 export function middleware(request) {
+  if (retiredCustomOrder.isRetiredCustomOrderPath(request.nextUrl.pathname)) return retiredCustomOrder.gone();
   const username = process.env.PROMO_ADMIN_USERNAME || "";
   const password = process.env.PROMO_ADMIN_PASSWORD || "";
 
@@ -73,6 +75,12 @@ export function middleware(request) {
 
 export const config = {
   matcher: [
+    "/admin/tax",
+    "/api/tax-admin",
+    "/wanted/:path*",
+    "/admin/wanted/:path*",
+    "/api/wanted/:path*",
+    "/images/wanted/:path*",
     "/admin/reviews",
     "/api/reviews/moderation",
     "/admin/promo-generator",

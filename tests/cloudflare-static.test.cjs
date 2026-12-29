@@ -44,3 +44,10 @@ test('planning is read-only and explicit fully-static prerenders remain supporte
   assert.deepEqual(planStaticAssets(f.root).filter(x=>x.copy).map(x=>x.route),['/']);
   assert.equal(f.exists('index.html'),false);assert.equal(f.exists('_headers'),false);
 });
+
+test('retired custom route never copies and stale compiled HTML is purged',t=>{
+  const f=fixture(t,{'/wanted':'pages/wanted.html'},{'/wanted':{initialRevalidateSeconds:false}});
+  f.write('.open-next/assets/wanted.html','stale');
+  assert.deepEqual(copyStaticAssets({root:f.root,env:{COMMERCE_ENV:'preview'}}),[]);
+  assert.equal(f.exists('wanted.html'),false);
+});

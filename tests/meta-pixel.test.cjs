@@ -61,7 +61,7 @@ test('variant IDs match catalog, values use supplied authoritative cents; malfor
 });
 test('actual cart and checkout actions do not replay pre-consent; revocation suspends and clears Meta cookies', () => {
   const b = browser('/cart'); b.tracker.addToCart([item]); b.tracker.setChoice('granted');
-  b.tracker.addToCart([item]); b.tracker.initiateCheckout([item]); b.tracker.setChoice('denied'); b.tracker.addToCart([item]);
+  b.tracker.addToCart([item]); b.tracker.initiateCheckout([item], 'lj_checkout_' + 'a'.repeat(64)); b.tracker.setChoice('denied'); b.tracker.addToCart([item]);
   assert.deepEqual(b.calls().map(call => call[2]), ['PageView', 'AddToCart', 'InitiateCheckout']);
   assert.equal(b.cookies.length, 6);
   b.win.location = new URL(env.SITE_URL + '/admin/reviews'); b.tracker.setChoice('granted'); assert.equal(b.calls().length, 3);

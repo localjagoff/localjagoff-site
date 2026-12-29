@@ -1,27 +1,35 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "localjagoff-review",
-  "account_id": "3ba52abcb44be302ce5b6d5f695474d8",
+  "name": "lj-wanted-ui-local-only",
   "main": ".open-next/prewarm-worker.js",
   "compatibility_date": "2026-09-07",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  "assets": {"directory": ".open-next/assets", "binding": "ASSETS"},
-  "services": [{"binding": "WORKER_SELF_REFERENCE", "service": "localjagoff-review"}],
-  "durable_objects": {"bindings":[{"name":"COMMERCE_EXECUTOR","class_name":"CommerceExecutor"}]},
-  "migrations": [{"tag":"commerce-executor-v1","new_sqlite_classes":["CommerceExecutor"]}],
-  "d1_databases": [{"binding":"PUBLIC_CATALOG_DB","database_name":"localjagoff-catalog-review","database_id":"fc9be213-d85a-4563-a557-00de7acac4ca"}],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "lj-wanted-ui-local-only"
+    }
+  ],
   "vars": {
-    "CLOUDFLARE_WORKER_NAME": "localjagoff-review",
+    "CLOUDFLARE_WORKER_NAME": "lj-wanted-ui-local-only",
     "COMMERCE_ENV": "preview",
-    "SITE_URL": "https://localjagoff-review.localjagoff-site.workers.dev",
+    "SITE_URL": "https://fixture.test",
     "CHECKOUT_PAUSED": "true",
     "CUSTOMER_EMAIL_ENABLED": "false",
     "COMMUNICATIONS_ENABLED": "false",
-    "CATALOG_SNAPSHOT_ENABLED": "true",
-    "NATIVE_PRODUCT_ENABLED": "true",
-    "COMMUNICATIONS_IDLE_GATE": "true",
-    "COMMERCE_EXECUTOR_ENABLED": "true"
+    "COMMERCE_EXECUTOR_ENABLED": "false"
   },
-  "triggers": {"crons": []},
-  "observability": {"enabled":true,"head_sampling_rate":1}
+  "triggers": {
+    "crons": []
+  }
 }

@@ -27,7 +27,12 @@ test('worker guards avoid Next and provider I/O; eager native and lazy HTTP path
   globalThis.__cloudflareTestTrace=trace;
   globalThis.fetch=async()=>{trace.requests++;return new Response('fixture');};
   console.info=()=>{};
-  const hooks=registerHooks({load(url,context,nextLoad){
+  const fixtureWorker=pathToFileURL(path.resolve(__dirname,'../.open-next/worker.js')).href;
+  const hooks=registerHooks({resolve(specifier,context,nextResolve){
+    if(specifier==='./.open-next/worker.js'&&context.parentURL===pathToFileURL(path.resolve(__dirname,'../cloudflare-worker.js')).href)
+      return {url:fixtureWorker,shortCircuit:true};
+    return nextResolve(specifier,context);
+  },load(url,context,nextLoad){
     if(url.endsWith('/.open-next/worker.js')){
       trace.nextLoads++;return {format:'module',shortCircuit:true,source:`export default {async fetch(){
         for(let i=0;i<32;i++)await globalThis.fetch('https://fixture.test');

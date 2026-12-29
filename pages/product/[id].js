@@ -1,7 +1,7 @@
 import Head from "next/head";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Minus, Plus, Share2, ZoomIn, X } from "lucide-react";
-import { CATEGORIES, displayName, money, inCategory } from "../../lib/storefront.cjs";
+import { DEPARTMENTS, displayName, money, inCategory } from "../../lib/storefront.cjs";
 import RelatedProducts from "../../components/RelatedProducts";
 import { useRouter } from "next/router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -355,6 +355,7 @@ export default function ProductPage({ initialProductId, initialProduct, initialV
     );
   }
 
+  const department = DEPARTMENTS.find(item => inCategory(product, item.key));
   return (
     <div className="product-page">
       <ProductMeta
@@ -367,7 +368,11 @@ export default function ProductPage({ initialProductId, initialProduct, initialV
 
       <Navbar />
 
-      <nav className="product-breadcrumb store-container" aria-label="Breadcrumb"><Link href="/">Home</Link><span>/</span><Link href={CATEGORIES.find(category => inCategory(product, category.key))?.href || '/stuff-nat'}>{CATEGORIES.find(category => inCategory(product, category.key))?.label || "Stuff N'at"}</Link><span>/</span><span>{displayName(product.name)}</span></nav>
+      <nav className="product-breadcrumb store-container" aria-label="Breadcrumb">
+        <Link href="/">Home</Link><span>/</span>
+        {department && <><Link href={department.href}>{department.label}</Link><span>/</span></>}
+        <span>{displayName(product.name)}</span>
+      </nav>
       <main id="main-content" className="product-layout">
         <section className="gallery-panel">
           <div className="badge-row">

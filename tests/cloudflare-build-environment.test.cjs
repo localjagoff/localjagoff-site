@@ -23,6 +23,7 @@ test('Production activation retains isolation, canonical routes and exclusive sc
   assert.equal(production.vars.COMMUNICATIONS_ENABLED,'true');assert.equal(production.vars.CUSTOMER_EMAIL_ENABLED,'true');
   assert.equal(review.vars.CHECKOUT_PAUSED,'true');assert.equal(review.vars.CUSTOMER_EMAIL_ENABLED,'false');
   assert.equal(production.name,production.vars.COMMERCE_PRODUCTION_WORKER);
-  assert.notEqual(production.d1_databases[0].database_id,review.d1_databases[0].database_id);
+  assert.ok(production.d1_databases[0].database_id);
+  assert.ok(!(review.d1_databases||[]).some(db=>db.database_id===production.d1_databases[0].database_id));
   assert.equal(production.vars.STRIPE_SECRET_KEY,undefined);assert.equal(production.vars.DATABASE_URL,undefined);
 });

@@ -261,7 +261,7 @@ test('native adapter initializes without I/O, authenticates and shares public sn
   const current={...env,STRIPE_SECRET_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:'whsec_workerd_fixture',
     COMMUNICATIONS_ENABLED:'true',COMMUNICATIONS_SECRET:'c'.repeat(32),DATABASE_URL:'fixture'};
   let reads=0;
-  const mf=new Miniflare({workers:[{config:{name:'native-api-fixture',type:'worker',compatibilityDate:'2026-09-07',
+  const mf=new Miniflare({workers:[{config:{name:'native-api-fixture',compatibilityDate:'2026-09-07',
     compatibilityFlags:['nodejs_compat'],env:Object.fromEntries(Object.entries(current).map(([key,value])=>[key,{type:'text',value}])),
     manifest:{mainModule:'worker.js',modules:{'worker.js':{type:'esm',contents:outputFiles[0].text}}}},
     dev:{outboundService:{type:'fetcher',handler:request=>{

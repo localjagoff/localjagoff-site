@@ -1,4 +1,5 @@
 import "../styles/global.css";
+import "../styles/yinz.css";
 import "../styles/privacy-choices.css";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -13,7 +14,7 @@ const DEFAULT_TITLE =
   "Local Jagoff | Independent Pittsburgh Apparel";
 
 const DEFAULT_DESCRIPTION =
-  "Pittsburgh roots. An attitude that travels. Discover Local Jagoff graphic T-shirts, hoodies, hats and Stuff N'at.";
+  "Pittsburgh roots. Comedy comes first. Discover Local Jagoff graphic T-shirts, hoodies, sweatshirts and hats.";
 
 export default function App({ Component, pageProps }) {
   const router = useRouter();

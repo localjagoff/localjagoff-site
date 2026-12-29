@@ -8,6 +8,7 @@ const {createService}=require('../lib/communications-service.cjs');
 const {deliver}=require('../lib/communications-queue.cjs');
 const {runCommunications}=require('../lib/communications-runner.cjs');
 const {createPrintfulNotificationHandler,catalogPreviewIdentity}=require('../lib/printful-notification-handler.cjs');
+const {createReviewsHandler}=require('../lib/reviews-handler.cjs');
 const {printfulEventIdentity}=require('../lib/customer-lifecycle.cjs');
 const {STORE_ID}=require('../lib/commerce-policy.cjs');
 const schema=require('../lib/communications-schema.cjs');
@@ -24,7 +25,7 @@ before(async()=>{
 });
 after(async()=>db.close());
 async function fixture(){
-  await db.exec('DELETE FROM comm_outbox; DELETE FROM comm_orders; DELETE FROM comm_events; DELETE FROM comm_preview_events; DELETE FROM comm_rate');
+  await db.exec('DELETE FROM comm_reviews; DELETE FROM comm_outbox; DELETE FROM comm_orders; DELETE FROM comm_events; DELETE FROM comm_preview_events; DELETE FROM comm_rate');
   queries=[];
   await db.query(`INSERT INTO comm_orders(reference,session_id,customer,items,printful_id,unresolved,reconcile_reason)
     VALUES($1,'cs_fixture',$2,$3,123,false,'event')`,[reference,JSON.stringify({email:'fixture@example.com'}),JSON.stringify([{productId:430697388,name:'Fixture'}])]);
@@ -47,6 +48,16 @@ async function fixture(){
   return f;
 }
 async function row(key){return (await db.query('SELECT * FROM comm_outbox WHERE key=$1',[key])).rows[0];}
+test('owner review notifications yield to urgent owner alerts and receipts',async()=>{
+  await fixture();
+  for(const [key,kind] of [['owner-review/fixture','owner_alert'],['receipt/fixture','receipt'],
+    ['owner/fixture','owner_alert'],['contact/fixture','contact']]){
+    await store.enqueue(key,kind,reference,{to:['hello@localjagoff.com']});
+  }
+  const claimed=[];
+  for(let i=0;i<4;i++)claimed.push((await store.claim()).key);
+  assert.deepEqual(claimed,['owner/fixture','receipt/fixture','contact/fixture','owner-review/fixture']);
+});
 async function dueReview(f){
   f.shipments[0].shipped_at=new Date(Date.now()-20*DAY).toISOString();
   f.shipments[0].delivered_at=new Date(Date.now()-10*DAY).toISOString();
@@ -68,10 +79,10 @@ async function notify(event,{preview=false,tamper=false,storeFactory=()=>store}=
 function catalog(){return {type:'catalog_stock_updated',occurred_at:new Date(Date.now()-3000).toISOString(),
   retries:0,store_id:Number(STORE_ID),data:[{catalog_product_id:71,catalog_variant_id:4011,techniques:['dtg'],availability:'in stock'}]};}
 
-test('real SQL persists seven-day delivery review, excludes terminal polling, and preserves token on replay',async()=>{
+test('real SQL persists four-day delivery review, excludes terminal polling, and preserves token on replay',async()=>{
   const f=await fixture();await f.run();
   const saved=await store.order(reference),job=await row(`review/${reference}`);
-  const due=Date.parse(f.shipments[0].delivered_at)+7*DAY;
+  const due=Date.parse(f.shipments[0].delivered_at)+4*DAY;
   assert.equal(saved.review_due_at.getTime(),due);assert.equal(job.next_attempt_at.getTime(),due);
   assert.equal(saved.lifecycle_complete,true);assert.equal(saved.next_due_at,null);
   assert.equal(await store.claimReconciliation('fallback'),undefined);
@@ -80,18 +91,179 @@ test('real SQL persists seven-day delivery review, excludes terminal polling, an
   assert.equal((await store.order(reference)).review_token_hash,saved.review_token_hash);
   assert.equal((await row(job.key)).payload_hash,job.payload_hash);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='review'")).rows[0].n,1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='delivery'")).rows[0].n,1);
+  const delivered=await row(`delivery/${reference}/456`);
+  const reviewLink=job.payload.text.match(/https:\/\/www\.localjagoff\.com\/review#[a-f0-9]{64}/)[0];
+  assert.ok(!delivered.payload.text.includes(reviewLink));
+  assert.doesNotMatch(delivered.payload.text,/\/review#/);
+  assert.equal(delivered.status,'pending');
 });
 
-test('real SQL persists conservative final-package ETA plus seven days',async()=>{
+test('delivery job gets provider details once and replay cannot rewrite its payload',async()=>{
+  const f=await fixture();
+  f.shipments[0].carrier='OnTrac Ground';
+  f.shipments[0].tracking_number='PRIVATE-NUMBER';
+  f.shipments[0].tracking_url='https://tracking.example.test/delivery';
+  await f.run();
+  const key=`delivery/${reference}/456`,original=await row(key);
+  assert.match(original.payload.html,/Delivered by OnTrac Ground/);
+  assert.match(original.payload.html,/VIEW DELIVERY DETAILS/);
+  assert.match(original.payload.text,/Delivery details: https:\/\/tracking\.example\.test\/delivery/);
+  assert.doesNotMatch(original.payload.html,/PRIVATE-NUMBER/);
+  f.shipments[0].tracking_url='https://tracking.example.test/changed';
+  await f.service.reconcile(reference);
+  const replay=await row(key);
+  assert.equal(replay.payload_hash,original.payload_hash);
+  assert.deepEqual(replay.payload,original.payload);
+});
+
+test('fresh delivery check suppresses a returned package and preserves one provider send',async()=>{
+  const f=await fixture();await f.run();
+  const key=`delivery/${reference}/456`;let sends=0;
+  f.shipments[0].delivery_status='returned';
+  assert.equal((await deliver(store,{key,env,beforeDelivery:f.service.beforeDelivery,
+    send:async()=>{sends++;return {id:'fixture'};},logger})).outcome,'suppressed');
+  assert.equal(sends,0);
+  f.shipments[0].delivery_status='delivered';
+  assert.equal((await deliver(store,{key,env,beforeDelivery:f.service.beforeDelivery,
+    send:async()=>{sends++;return {id:'fixture'};},logger})).outcome,'no_due_job');
+  assert.equal(sends,0);
+  await db.query("UPDATE comm_outbox SET status='pending',last_error=NULL WHERE key=$1",[key]);
+  assert.equal((await deliver(store,{key,env,beforeDelivery:f.service.beforeDelivery,
+    send:async()=>{sends++;return {id:'00000000-0000-4000-8000-000000000001'};},logger})).outcome,'sent');
+  assert.equal((await deliver(store,{key,env,beforeDelivery:f.service.beforeDelivery,
+    send:async()=>{sends++;return {id:'fixture'};},logger})).outcome,'no_due_job');
+  assert.equal(sends,1);
+  assert.equal((await row(key)).provider_id,'00000000-0000-4000-8000-000000000001');
+});
+
+test('submitting the legitimate review suppresses the four-day reminder before it can send',async()=>{
+  const f=await fixture();await f.run();
+  const review=await row(`review/${reference}`);
+  const token=review.payload.text.match(/\/review#([a-f0-9]{64})/)[1];
+  const req={method:'POST',headers:{origin:'https://www.localjagoff.com','content-type':'application/json'},
+    socket:{remoteAddress:'192.0.2.1'},body:{action:'submit',token,productId:430697388,
+      rating:4,displayName:'Fixture',text:'The product arrived.'}};
+  const res={setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
+  await createReviewsHandler({env:{...env,SITE_URL:'https://www.localjagoff.com',
+    COMMUNICATIONS_SECRET:'fixture-only-'.repeat(4)},storeFactory:()=>store})(req,res);
+  assert.equal(res.code,201);
+  assert.equal((await row(review.key)).status,'suppressed');
+  assert.equal((await f.service.beforeReview(reference)).reason,'review_submitted');
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM comm_reviews WHERE order_ref=$1',[reference])).rows[0].n,1);
+  assert.equal((await db.query('SELECT social_share_consent FROM comm_reviews WHERE order_ref=$1',[reference])).rows[0].social_share_consent,false);
+  const ownerJobs=(await db.query("SELECT key,kind,payload,payload_hash FROM comm_outbox WHERE kind='owner_alert' AND key LIKE 'owner-review/%'")).rows;
+  assert.equal(ownerJobs.length,1);
+  const newReview=(await db.query('SELECT id FROM comm_reviews WHERE order_ref=$1',[reference])).rows[0];
+  assert.equal(ownerJobs[0].key,`owner-review/${newReview.id}`);
+  assert.equal(ownerJobs[0].payload_hash,hash(ownerJobs[0].payload));
+  assert.deepEqual(ownerJobs[0].payload.to,['hello@localjagoff.com']);
+  assert.equal(ownerJobs[0].payload.bcc,undefined);
+  assert.equal(ownerJobs[0].payload.subject,'New Local Jagoff review awaiting approval');
+  assert.match(ownerJobs[0].payload.text,/Fixture left a 4\/5 review/);
+  assert.match(ownerJobs[0].payload.text,/Product: Fixture/);
+  assert.match(ownerJobs[0].payload.text,/Review: The product arrived/);
+  assert.match(ownerJobs[0].payload.text,/Social media permission: No/);
+  assert.match(ownerJobs[0].payload.text,/https:\/\/www\.localjagoff\.com\/admin\/reviews/);
+  assert.doesNotMatch(JSON.stringify(ownerJobs[0].payload),/fixture@example\.com|\/review#|cs_fixture|shipping address/);
+  const duplicate={setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
+  await createReviewsHandler({env:{...env,SITE_URL:'https://www.localjagoff.com',
+    COMMUNICATIONS_SECRET:'fixture-only-'.repeat(4)},storeFactory:()=>store})(req,duplicate);
+  assert.equal(duplicate.code,200);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE key LIKE 'owner-review/%'")).rows[0].n,1);
+  const sent=await deliver(store,{key:ownerJobs[0].key,env,send:async()=>({id:'00000000-0000-4000-8000-000000000010'}),logger});
+  assert.equal(sent.outcome,'sent');
+  assert.equal((await deliver(store,{key:ownerJobs[0].key,env,send:forbidden,logger})).outcome,'no_due_job');
+  assert.equal((await deliver(store,{key:review.key,env,beforeReview:f.service.beforeReview,send:forbidden,logger})).outcome,'no_due_job');
+});
+
+test('review and owner alert insert roll back together if alert persistence fails',async()=>{
+  const f=await fixture();await f.run();
+  const token=(await row(`review/${reference}`)).payload.text.match(/\/review#([a-f0-9]{64})/)[1];
+  await db.exec(`CREATE FUNCTION reject_owner_review_alert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.key LIKE 'owner-review/%' THEN RAISE EXCEPTION 'fixture_alert_failure'; END IF;
+    RETURN NEW; END $$`);
+  await db.exec(`CREATE TRIGGER reject_owner_review_alert BEFORE INSERT ON comm_outbox
+    FOR EACH ROW EXECUTE FUNCTION reject_owner_review_alert()`);
+  try {
+    const req={method:'POST',headers:{origin:'https://www.localjagoff.com','content-type':'application/json'},
+      socket:{remoteAddress:'192.0.2.1'},body:{action:'submit',token,productId:430697388,
+        rating:5,displayName:'Fixture',text:''}};
+    const res={setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
+    await createReviewsHandler({env:{...env,SITE_URL:'https://www.localjagoff.com',
+      COMMUNICATIONS_SECRET:'fixture-only-'.repeat(4)},storeFactory:()=>store})(req,res);
+    assert.equal(res.code,503);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM comm_reviews')).rows[0].n,0);
+    assert.equal((await row(`review/${reference}`)).status,'pending');
+  } finally {
+    await db.exec('DROP TRIGGER reject_owner_review_alert ON comm_outbox');
+    await db.exec('DROP FUNCTION reject_owner_review_alert()');
+  }
+});
+
+test('social-use consent persists for an honest low rating but is private in public review output',async()=>{
+  const f=await fixture();await f.run();
+  const token=(await row(`review/${reference}`)).payload.text.match(/\/review#([a-f0-9]{64})/)[1];
+  const handler=createReviewsHandler({env:{...env,SITE_URL:'https://www.localjagoff.com',
+    COMMUNICATIONS_SECRET:'fixture-only-'.repeat(4)},storeFactory:()=>store});
+  const response=()=>({setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}});
+  const req={method:'POST',headers:{origin:'https://www.localjagoff.com','content-type':'application/json'},
+    socket:{remoteAddress:'192.0.2.1'},body:{action:'submit',token,productId:430697388,
+      rating:1,displayName:'Fixture',text:'Needs work.',socialShareConsent:true}};
+  const submitted=response();await handler(req,submitted);assert.equal(submitted.code,201);
+  const saved=(await db.query('SELECT rating,social_share_consent,status FROM comm_reviews WHERE order_ref=$1',[reference])).rows[0];
+  assert.deepEqual(saved,{rating:1,social_share_consent:true,status:'pending'});
+  await db.query("UPDATE comm_reviews SET status='approved' WHERE order_ref=$1",[reference]);
+  const publicResponse=response();await handler({...req,method:'GET',query:{productId:'430697388'}},publicResponse);
+  assert.equal(publicResponse.code,200);assert.equal(publicResponse.body.reviews.length,1);
+  assert.equal(publicResponse.body.reviews[0].rating,1);
+  assert.equal('social_share_consent' in publicResponse.body.reviews[0],false);
+  assert.equal('order_ref' in publicResponse.body.reviews[0],false);
+});
+
+test('first product review cancels the reminder without invalidating the second product invitation',async()=>{
+  const f=await fixture();
+  f.items.push({id:2,quantity:1});
+  f.shipments[0].shipment_items.push({order_item_id:2,quantity:1});
+  await db.query('UPDATE comm_orders SET items=$2 WHERE reference=$1',[reference,JSON.stringify([
+    {productId:430697388,name:'First item'},{productId:430697389,name:'Second item'}])]);
+  await f.run();
+  const token=(await row(`review/${reference}`)).payload.text.match(/\/review#([a-f0-9]{64})/)[1];
+  const originalHash=(await store.order(reference)).review_token_hash;
+  const handler=createReviewsHandler({env:{...env,SITE_URL:'https://www.localjagoff.com',
+    COMMUNICATIONS_SECRET:'fixture-only-'.repeat(4)},storeFactory:()=>store});
+  const response=()=>({setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}});
+  const req={method:'POST',headers:{origin:'https://www.localjagoff.com','content-type':'application/json'},
+    socket:{remoteAddress:'192.0.2.1'}};
+  let res=response();await handler({...req,body:{action:'submit',token,productId:430697388,
+    rating:1,displayName:'Fixture',text:'First item.',socialShareConsent:false}},res);
+  assert.equal(res.code,201);assert.equal((await row(`review/${reference}`)).status,'suppressed');
+  res=response();await handler({...req,body:{action:'open',token}},res);
+  assert.equal(res.code,200);assert.deepEqual(res.body.products.map(p=>p.submitted),[true,false]);
+  res=response();await handler({...req,body:{action:'submit',token,productId:430697389,
+    rating:5,displayName:'Fixture',text:'Second item.',socialShareConsent:true}},res);
+  assert.equal(res.code,201);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM comm_reviews WHERE order_ref=$1',[reference])).rows[0].n,2);
+  const ownerJobs=(await db.query("SELECT key,payload FROM comm_outbox WHERE key LIKE 'owner-review/%' ORDER BY created_at")).rows;
+  assert.equal(ownerJobs.length,2);
+  assert.equal(new Set(ownerJobs.map(j=>j.key)).size,2);
+  assert.ok(ownerJobs.some(j=>j.payload.text.includes('Product: First item')));
+  assert.ok(ownerJobs.some(j=>j.payload.text.includes('Product: Second item')));
+  assert.equal(ownerJobs.some(j=>j.payload.text.includes('Review: Rating only')),false);
+  assert.equal((await store.order(reference)).review_token_hash,originalHash);
+});
+
+test('real SQL persists conservative final-package ETA plus four days and keeps polling',async()=>{
   const f=await fixture();f.shipments[0].delivery_status='in_transit';delete f.shipments[0].delivered_at;
   const date=new Date(Date.now()+2*DAY).toISOString().slice(0,10);
   f.shipments[0].estimated_delivery={to_date:date};await f.run();
-  const due=Date.parse(date+'T23:59:59.999Z')+12*3600000+7*DAY;
+  const due=Date.parse(date+'T23:59:59.999Z')+12*3600000+4*DAY;
   assert.equal((await store.order(reference)).review_due_at.getTime(),due);
   assert.equal((await row(`review/${reference}`)).next_attempt_at.getTime(),due);
+  assert.equal((await store.order(reference)).lifecycle_complete,false);
 });
 
-test('removed hold resumes processing and shipment mail while keeping reviews suppressed',async()=>{
+test('removed hold resumes shipment mail but not processing mail while keeping reviews suppressed',async()=>{
   const f=await fixture(),shipments=f.shipments;
   f.order.status='onhold';f.shipments=[];
   await f.run();
@@ -101,7 +273,7 @@ test('removed hold resumes processing and shipment mail while keeping reviews su
 
   f.order.status='inprocess';await notify(lifecycle('order_remove_hold'));
   assert.equal((await f.run()).outcome,'reconciled');
-  assert.equal((await row(`processing/${reference}`)).status,'pending');
+  assert.equal(await row(`processing/${reference}`),undefined);
   assert.equal((await store.order(reference)).suppress_reviews,true);
   assert.equal((await store.order(reference)).lifecycle_complete,false);
 
@@ -113,19 +285,27 @@ test('removed hold resumes processing and shipment mail while keeping reviews su
   assert.equal((await store.order(reference)).lifecycle_complete,true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM comm_outbox')).rows[0].n,2);
 });
+test('real SQL grants exactly one durable Printful create attempt for an unlinked order',async()=>{
+  const f=await fixture();
+  await db.query('UPDATE comm_orders SET printful_id=NULL WHERE reference=$1',[reference]);
+  assert.equal(await f.service.claimCreate(reference),true);
+  assert.equal(await f.service.claimCreate(reference),false);
+  const rows=(await db.query("SELECT kind FROM comm_events WHERE identity=$1",[`fulfillment-create/${reference}`])).rows;
+  assert.deepEqual(rows.map(row=>row.kind),['fulfillment_create_attempt']);
+});
 
 test('missing review ETA still queues valid shipment mail once and alerts only for review timing',async()=>{
   const f=await fixture();f.shipments[0].delivery_status='in_transit';delete f.shipments[0].delivered_at;
   f.shipments[0].tracking_url='https://example.com/tracking';
-  assert.equal((await f.run()).outcome,'manual_review_required');
+  assert.equal((await f.run()).outcome,'reconciled');
   const shipment=await row(`shipment/${reference}/456`);
   assert.equal(shipment.status,'pending');
   assert.deepEqual(shipment.payload.to,['fixture@example.com']);
   assert.match(shipment.payload.text,/https:\/\/example.com\/tracking/);
   assert.equal(await row(`review/${reference}`),undefined);
   const saved=await store.order(reference);
-  assert.equal(saved.review_manual_reason,'no_trustworthy_delivery_date');
-  assert.equal(saved.lifecycle_complete,true);
+  assert.equal(saved.review_manual_reason,null);
+  assert.equal(saved.lifecycle_complete,false);
   assert.equal((await row(`lifecycle-alert/${reference}`)).kind,'owner_alert');
   await f.service.reconcile(reference);
   assert.equal((await row(shipment.key)).payload_hash,shipment.payload_hash);
@@ -146,9 +326,8 @@ test('transactional insert still rejects a cancellation arriving after the trust
   assert.equal((await store.order(reference)).lifecycle_complete,false);
 });
 
-test('fulfilled missing shipment payload, purchased items or email stops polling with one durable priority alert',async()=>{
+test('fulfilled missing purchased items or email stops polling with one durable priority alert',async()=>{
   for(const change of [
-    async f=>{f.shipments=[];},
     async()=>db.query("UPDATE comm_orders SET items='[]'"),
     async()=>db.query("UPDATE comm_orders SET customer='{}'"),
     async f=>{f.page=url=>url.pathname.endsWith('/shipments')?{data:null}:{data:url.pathname.endsWith('/order-items')?f.items:f.order,_links:{}};},
@@ -160,6 +339,14 @@ test('fulfilled missing shipment payload, purchased items or email stops polling
     await store.finish(alert,'sent',{providerId:'fixture-alert'});await f.service.reconcile(reference);
     assert.equal((await row(alert.key)).status,'sent');assert.equal(await store.claim(),undefined);
   }
+});
+
+test('missing shipments alert the owner but stay eligible for a later provider delivery',async()=>{
+  const f=await fixture();f.shipments=[];
+  assert.equal((await f.run()).outcome,'reconciled');
+  assert.equal((await store.order(reference)).lifecycle_complete,false);
+  assert.equal((await row(`lifecycle-alert/${reference}`)).kind,'owner_alert');
+  assert.equal(await row(`delivery/${reference}/456`),undefined);
 });
 
 test('pagination stops after two pages per collection and bulk shipment enqueue is one SQL statement',async()=>{
@@ -176,43 +363,45 @@ test('pagination stops after two pages per collection and bulk shipment enqueue 
   assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='shipment'")).rows[0].n,2);
 });
 
-test('third-page requirement fails closed with durable alert and no partial shipment or review queue',async()=>{
+test('third-page requirement fails closed with scheduled backoff and no partial shipment or review queue',async()=>{
   const f=await fixture();f.order.status='inprocess';
   f.page=url=>url.pathname.endsWith('/order-items')?{data:[{id:Number(url.searchParams.get('offset')||0)+1,quantity:1}],
     paging:{total:3},_links:{next:{href:url.pathname+'?offset='+((Number(url.searchParams.get('offset'))||0)+1)}}}:{data:f.order};
   assert.equal((await f.run()).outcome,'reconciliation_retry_scheduled');assert.equal(f.gets.length,3);
-  assert.equal((await store.claim()).kind,'owner_alert');
+  assert.equal((await store.order(reference)).reconcile_reason,'retry:1');
+  assert.equal(await store.claim(),undefined);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind<>'owner_alert'")).rows[0].n,0);
 });
 
-test('large package lists persist four messages per pass and resume without dropped or duplicate packages',async()=>{
+test('large package lists persist shipment and delivery jobs in four-message batches without duplicates',async()=>{
   const f=await fixture();
   f.items=Array.from({length:9},(_,i)=>({id:i+1,quantity:1}));
   f.shipments=f.items.map(i=>({...f.shipments[0],id:100+i.id,shipment_items:[{order_item_id:i.id,quantity:1}]}));
-  for(const [index,expected] of ['reconciled_partial','reconciled_partial','reconciled'].entries()){
+  for(const [index,expected] of ['reconciled_partial','reconciled_partial','reconciled_partial','reconciled_partial','reconciled'].entries()){
     if(index)await db.query('UPDATE comm_orders SET next_due_at=now()-interval \'1 second\' WHERE reference=$1',[reference]);
     assert.equal((await f.run()).outcome,expected);
     const saved=await store.order(reference);
-    assert.equal(saved.lifecycle_complete,index===2);
-    if(index<2){assert.equal(saved.reconcile_reason,'event');assert.ok(Date.parse(saved.next_due_at)<Date.now()+20000);}
+    assert.equal(saved.lifecycle_complete,index===4);
+    if(index<4){assert.equal(saved.reconcile_reason,'event');assert.ok(Date.parse(saved.next_due_at)<Date.now()+20000);}
     assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='shipment'")).rows[0].n,Math.min(9,4*(index+1)));
   }
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='delivery'")).rows[0].n,9);
   assert.equal(await store.claimReconciliation(),undefined);
   const before=(await db.query('SELECT key,payload_hash FROM comm_outbox ORDER BY key')).rows;
   await f.service.reconcile(reference);
   assert.deepEqual((await db.query('SELECT key,payload_hash FROM comm_outbox ORDER BY key')).rows,before);
 });
 
-test('missing review date alerts once while all package batches continue before terminal manual review',async()=>{
+test('missing review date alerts once while all package batches continue polling',async()=>{
   const f=await fixture();f.items=[{id:1,quantity:6}];
   f.shipments=Array.from({length:6},(_,i)=>({...f.shipments[0],id:100+i,delivery_status:'in_transit',delivered_at:undefined}));
   assert.equal((await f.run()).outcome,'reconciled_partial');
   assert.equal((await row(`lifecycle-alert/${reference}`)).status,'pending');
   await db.query('UPDATE comm_orders SET next_due_at=now()-interval \'1 second\' WHERE reference=$1',[reference]);
-  assert.equal((await f.run()).outcome,'manual_review_required');
+  assert.equal((await f.run()).outcome,'reconciled');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='shipment'")).rows[0].n,6);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='owner_alert'")).rows[0].n,1);
-  assert.equal((await store.order(reference)).lifecycle_complete,true);
+  assert.equal((await store.order(reference)).lifecycle_complete,false);
 });
 
 test('claimed order snapshot avoids a duplicate database read without weakening concurrent-event fences',async()=>{
@@ -304,11 +493,11 @@ test('atomic attempt preparation enforces the mail cap without marking a rejecte
   assert.equal((await db.query("SELECT count FROM comm_rate WHERE bucket='mail-attempts'")).rows[0].count,2);
 });
 
-test('review due time moves to fresh delivery plus seven days without changing immutable payload',async()=>{
+test('review due time moves to fresh delivery plus four days without changing immutable payload',async()=>{
   const f=await fixture();await dueReview(f);const before=await row(`review/${reference}`);
   f.shipments[0].delivered_at=new Date(Date.now()-DAY).toISOString();
   assert.equal((await deliver(store,{key:before.key,env,beforeReview:f.service.beforeReview,send:forbidden,logger})).outcome,'pending');
-  const after=await row(before.key),due=Date.parse(f.shipments[0].delivered_at)+7*DAY;
+  const after=await row(before.key),due=Date.parse(f.shipments[0].delivered_at)+4*DAY;
   assert.equal((await store.order(reference)).review_due_at.getTime(),due);
   assert.ok(Math.abs(after.next_attempt_at.getTime()-due)<1100);assert.equal(after.payload_hash,before.payload_hash);
 });
@@ -317,16 +506,18 @@ test('refund, cancel, return and both replacement flags prevent review sending',
   for(const change of [f=>{f.session.payment_intent.latest_charge.refunded=true;},f=>{f.order.status='canceled';},
     f=>{f.shipments[0].delivery_status='returned';},f=>{f.shipments[0].is_reshipment=true;},f=>{f.shipments[0].reshipment=true;}]){
     const f=await fixture();await dueReview(f);change(f);
-    assert.equal((await deliver(store,{key:`review/${reference}`,env,beforeReview:f.service.beforeReview,send:forbidden,logger})).outcome,'suppressed');
+    const expected=f.order.status==='canceled'?'pending':'suppressed';
+    assert.equal((await deliver(store,{key:`review/${reference}`,env,beforeReview:f.service.beforeReview,send:forbidden,logger})).outcome,expected);
+    if(expected==='pending')assert.equal((await row(`review/${reference}`)).last_error,'whole_order_not_shipped');
     assert.equal((await row(`review/${reference}`)).first_attempt_at,null);
   }
 });
 
-test('future provider parse failure durably alerts owner before review is deferred',async()=>{
+test('initial provider parse failure defers review with persisted retry state',async()=>{
   const f=await fixture();await dueReview(f);f.page=()=>({future_provider_shape:[]});
   assert.equal((await deliver(store,{key:`review/${reference}`,env,beforeReview:f.service.beforeReview,send:forbidden,logger})).outcome,'review_check_unavailable');
-  assert.equal((await row(`lifecycle-alert/${reference}`)).kind,'owner_alert');
-  assert.equal((await store.claim()).kind,'owner_alert');
+  assert.equal((await row(`review/${reference}`)).last_error,'review_check_unavailable:1');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM comm_outbox WHERE kind='owner_alert'")).rows[0].n,0);
 });
 
 test('accepted review whose persistence failed replays the same provider key and never creates a second invitation',async()=>{

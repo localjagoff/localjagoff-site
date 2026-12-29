@@ -14,21 +14,23 @@ before(async()=>{
 });
 after(async()=>db.close());
 function product(id){return {id,name:'Fixture '+id,description:'Synthetic product',images:['/images/fixture.jpg'],
-  variants:[{id:id+100,name:'M',color:'White',price:'30.00',unit_amount:3000,currency:'USD',availability:'in stock'}]};}
+  variants:[{id:id===511060909?5730065144:id+100,name:'M',size:'M',color:id===473808622?'White':'Black',price:'30.00',unit_amount:3000,currency:'USD',availability:'in stock'}]};}
 async function reset(){await db.exec('DELETE FROM public_catalog_snapshot');await store.initialize();}
 async function cycle(readProduct=async id=>product(id)){
-  for(let i=0;i<snapshot.IDS.length;i++)await snapshot.refreshStep(env,{store,readProduct});
+  for(let i=0;i<snapshot.IDS.length;i++){if((await snapshot.refreshStep(env,{store,readProduct})).outcome==='catalog_published')return;}assert.fail('incomplete cycle');
 }
-test('scheduled steps read exactly one product; only a complete snapshot is public',async()=>{
+test('cold recovery reads at most 19 products per step, then one per step; only full cycles publish',async()=>{
   await reset();let calls=0;
-  for(let i=0;i<snapshot.IDS.length;i++){
+  for(let i=0;i<snapshot.IDS.length;i+=19){
     const result=await snapshot.refreshStep(env,{store,readProduct:async id=>{calls++;return product(id);}});
-    assert.equal(calls,i+1);
-    assert.equal(result.outcome,i===snapshot.IDS.length-1?'catalog_published':'catalog_product_refreshed');
-    if(i<snapshot.IDS.length-1)await assert.rejects(snapshot.readSnapshot(env,{store}),/unavailable/);
+    assert.equal(calls,Math.min(i+19,snapshot.IDS.length));
+    assert.equal(result.outcome,calls===snapshot.IDS.length?'catalog_published':'catalog_product_refreshed');
+    if(calls<snapshot.IDS.length)await assert.rejects(snapshot.readSnapshot(env,{store}),/unavailable/);
   }
   assert.equal((await snapshot.readSnapshot(env,{store})).length,snapshot.IDS.length);
   assert.equal((await store.read()).cursor,0);
+  await snapshot.refreshStep(env,{store,readProduct:async id=>{calls++;return product(id);}});
+  assert.equal(calls,snapshot.IDS.length+1);
 });
 test('revoked Beanie Black variants and images cannot leak from an older valid snapshot',async()=>{
   await reset();await cycle();
@@ -55,7 +57,7 @@ test('provider failure preserves the previous full snapshot and does not advance
   assert.ok(!published.some(p=>p.id===snapshot.IDS[0]));
 });
 
-test('six additions preserve the existing 20 until a complete cycle, without extending freshness',async()=>{
+test('recent additions preserve all existing products until a complete cycle, without extending freshness',async()=>{
   await reset();await cycle();
   const before=await store.read();
   const previousIds=JSON.parse(snapshot.PREVIOUS_POLICY);
@@ -63,20 +65,25 @@ test('six additions preserve the existing 20 until a complete cycle, without ext
   db.prepare('UPDATE public_catalog_snapshot SET policy=?,published=?').run(snapshot.PREVIOUS_POLICY,
     JSON.stringify(previous));
   const migrated=await snapshot.readSnapshot(env,{store});
-  assert.equal(migrated.length,20);
+  assert.equal(migrated.length,previousIds.length);
   assert.ok(!migrated.some(p=>p.id===471744477));
-  assert.deepEqual(migrated.map(p=>p.variants),previous.map(p=>p.variants));
-  assert.equal(await snapshot.readProductSnapshot(env,473981186,{store}),null);
+  assert.deepEqual(migrated.map(p=>p.variants),previous.filter(p=>p.id!==429208592).map(p=>p.variants));
+  assert.ok(await snapshot.readProductSnapshot(env,475168585,{store}));
+  for(const id of [513733610,513735458]) assert.equal(await snapshot.readProductSnapshot(env,id,{store}),null);
+  assert.equal(await snapshot.readProductSnapshot(env,429208592,{store}),null);
   assert.equal(await snapshot.readProductSnapshot(env,473808088,{store}),null);
   assert.equal(await snapshot.readProductSnapshot(env,471744477,{store}),null);
   assert.equal(await snapshot.readProductSnapshot(env,430697388,{store}),null);
-  assert.equal((await snapshot.refreshStep(env,{store,readProduct:()=>assert.fail('reset must not access provider')})).outcome,'catalog_cycle_reset');
+  const additions=[];
+  const update=await snapshot.refreshStep(env,{store,readProduct:async id=>{additions.push(id);return product(id);}});
+  assert.equal(update.outcome,'catalog_cycle_reset');
+  assert.deepEqual(additions,[513733610,513735458]);
   assert.equal((await store.read()).published_source_at,before.published_source_at);
-  assert.equal((await snapshot.readSnapshot(env,{store})).length,20);
+  assert.equal((await snapshot.readSnapshot(env,{store})).length,snapshot.IDS.length);
   assert.equal((await store.read()).policy,snapshot.POLICY);
   for(let i=0;i<snapshot.IDS.length-1;i++){
     await snapshot.refreshStep(env,{store,readProduct:async id=>product(id)});
-    assert.equal((await snapshot.readSnapshot(env,{store})).length,20);
+    assert.equal((await snapshot.readSnapshot(env,{store})).length,snapshot.IDS.length);
   }
   await snapshot.refreshStep(env,{store,readProduct:async id=>product(id)});
   assert.equal((await snapshot.readSnapshot(env,{store})).length,snapshot.IDS.length);

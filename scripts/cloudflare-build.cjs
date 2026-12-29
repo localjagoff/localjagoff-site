@@ -1,6 +1,10 @@
 const {spawnSync}=require('node:child_process');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
+for(const id of require('../lib/commerce-policy.cjs').APPROVED_PRODUCT_IDS){
+  if(!require('../lib/product-tax.cjs').productGate({id}).allowed)
+    throw Error('Pennsylvania tax classification required. Product '+id);
+}
 const env={...process.env,COMMERCE_ENV:process.env.COMMERCE_ENV||'preview',NEXT_PUBLIC_HOST_PLATFORM:'cloudflare'};
 if(!['preview','production'].includes(env.COMMERCE_ENV))throw Error('Invalid Cloudflare build environment');
 for(const [file,...args] of [

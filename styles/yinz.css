@@ -1,0 +1,121 @@
+.store-nav .yinz-link {color:var(--gold);font-weight:700;white-space:nowrap}
+.yinz-feature {background:#ffcc00;color:#141414;overflow:hidden}
+.yinz-row {display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:4%;max-width:1120px}
+.yinz-copy {padding:38px 0}
+.yinz-kicker {display:inline-flex;align-items:center;gap:6px;font:800 12px/1.4 Inter,Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;margin:0}
+a.yinz-kicker {color:inherit;text-decoration:underline;text-underline-offset:4px}
+.yinz-feature h2,.yinz-column h2 {font-size:clamp(44px,5.5vw,80px);text-transform:uppercase;line-height:1.03;letter-spacing:-.035em;margin:14px 0}
+.yinz-copy>p:not(.yinz-kicker),.yinz-mast>p:last-child {max-width:32em;font-size:clamp(16px,1.4vw,20px);margin:0 0 22px;line-height:1.45}
+.yinz-buy {display:inline-flex;align-items:center;justify-content:center;gap:14px;color:white;background:#141414;padding:14px 21px;font:700 15px/1.25 Inter,Arial,sans-serif;border:0;text-decoration:none;cursor:pointer}
+.yinz-buy:hover {color:#ffcc00}
+.yinz-picture {display:block}
+.yinz-picture img {display:block;width:100%;height:auto;transform:rotate(5deg);filter:drop-shadow(7px 12px 7px #41260030)}
+.yinz-page .yinz-picture {padding:26px 0}
+.yinz-mast,.yinz-column {padding-block:clamp(36px,5vw,76px);color:#fff}
+.yinz-page {background:#171817}
+.yinz-mast h1 {font-size:clamp(50px,8vw,120px);letter-spacing:-.035em;line-height:1.08;margin:12px 0 18px;text-transform:uppercase}
+.yinz-mast>p:last-child {margin:0;max-width:47em;color:#e1e1dc}
+.yinz-mast span,.yinz-column span,.yinz-mast .yinz-kicker,.yinz-column .yinz-kicker {color:#ffcc00}
+.yinz-column h2 {font-size:clamp(40px,4.6vw,66px)}
+.yinz-jokes {display:grid;grid-template-columns:1fr 1fr;gap:6%;margin:36px 0 44px}
+.yinz-jokes article {border-top:2px solid #ffcc00;padding-top:16px}
+.yinz-jokes h3 {font-size:25px;text-transform:uppercase}
+.yinz-jokes p {color:#ffcc00;font-size:14px;font-weight:700;margin:21px 0 5px}
+.yinz-jokes strong {font-size:clamp(18px,1.7vw,26px);font-weight:600;line-height:1.25}
+.yinz-column a.text-link {color:white}
+.yinz-compact .yinz-row {grid-template-columns:1fr 230px;max-width:1060px}
+.yinz-compact h2 {font-size:clamp(34px,4vw,59px);margin:8px 0}
+.yinz-compact .yinz-copy {padding:24px 0}
+.yinz-compact .yinz-copy>p {font-size:16px;margin:0 0 14px}
+.yinz-compact .yinz-buy {padding:11px 16px;min-height:44px}
+@media(max-width:1050px){.store-desktop-nav {gap:16px}.store-desktop-nav a{font-size:12px}}
+@media(max-width:700px){
+ .yinz-row {grid-template-columns:1fr;gap:0}
+ .yinz-page .yinz-picture {grid-row:1;padding:18px 0 0;max-width:300px;justify-self:center;width:83%}
+ .yinz-page .yinz-copy {padding:16px 0 32px}
+ .yinz-jokes {grid-template-columns:1fr;gap:32px}
+ .yinz-compact .yinz-row {grid-template-columns:58% 42%;gap:0}
+ .yinz-compact .yinz-copy {padding:18px 0;position:relative;z-index:1}
+ .yinz-compact .yinz-kicker {font-size:10px;letter-spacing:.06em}
+ .yinz-compact .yinz-copy>p {display:none}
+ .yinz-compact h2 {font-size:clamp(27px,7.3vw,40px);margin:8px 0 14px}
+ .yinz-compact .yinz-buy {padding:10px 9px;font-size:12px;gap:4px}
+ .yinz-compact .yinz-picture img {width:115%;max-width:none;margin-left:-6%}
+}
+.yinz-mast h1,.yinz-feature h2,.product-layout:has(img[src*="511060909"]) h1 {text-wrap:balance}
+@media(max-width:700px) {
+ .yinz-mast {padding-block:26px}
+ .yinz-mast .yinz-kicker {font-size:10px;letter-spacing:.08em}
+ .yinz-mast h1 {font-size:clamp(32px,10.6vw,62px)}
+ .yinz-compact h2 {font-size:clamp(24px,7vw,40px)}
+ .yinz-page .yinz-picture {max-width:265px}
+ .yinz-page .yinz-copy h2 {font-size:clamp(34px,9.8vw,50px)}
+}
+
+
+.yinz-allar {background:#fff3d8}
+.yinz-allar .yinz-picture img {transform:rotate(-4deg)}
+@media (min-width:701px) {
+  .yinz-allar .yinz-row {grid-template-columns:1fr 1.15fr}
+  .yinz-allar .yinz-picture {grid-column:1;grid-row:1}
+  .yinz-allar .yinz-copy {grid-column:2;grid-row:1}
+}
+
+.yinz-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(14px,2vw,32px);padding-bottom:clamp(36px,5vw,76px)}
+.yinz-pair article {display:flex;flex-direction:column;align-items:flex-start;padding:clamp(20px,3vw,42px);background:#fff4da;color:#141414}
+.yinz-pair article+article {background:#ffcc00}
+.yinz-pair article>a:first-child,.yinz-pair article>img {width:100%;max-width:460px;align-self:center}
+.yinz-pair img {width:100%;height:auto;display:block;filter:drop-shadow(4px 9px 7px #41260027)}
+.yinz-pair h2 {font-size:clamp(28px,3.1vw,46px);text-transform:uppercase;line-height:1.06;letter-spacing:-.025em;text-wrap:balance;margin:22px 0 10px;color:inherit}
+.yinz-pair p {font-size:clamp(16px,1.35vw,19px);line-height:1.45;margin:0 0 22px;color:inherit}
+.yinz-pair .yinz-buy {margin-top:auto}
+@media(max-width:700px){.yinz-pair {grid-template-columns:minmax(0,1fr)}.yinz-pair .yinz-buy {width:100%;padding-inline:10px}}
+
+.home-shirts {background:#ffcc00;color:#151614;padding:clamp(24px,2.5vw,40px) 0 clamp(30px,3vw,50px)}
+.home-shirts .store-container {width:min(1320px,92%)}
+.home-shirts header,.home-shirts header a,.home-tee button {display:flex;align-items:center}
+.home-shirts header {justify-content:space-between;gap:12px;border-bottom:2px solid currentColor;padding-bottom:clamp(12px,1.25vw,20px)}
+.home-shirts h2 {text-transform:uppercase;font-size:clamp(38px,4.4vw,72px);line-height:1.12}
+.home-shirts header a {gap:5px;font-size:15px;font-weight:700;min-height:44px}
+.home-shirts header a:hover,.home-tee-link:hover h3 {text-decoration:underline;text-underline-offset:4px}
+.home-tee-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(18px,3vw,46px);margin-top:clamp(20px,1.8vw,32px)}
+.home-tee {display:flex;flex-direction:column;text-align:center;min-width:0}
+.home-tee-link {display:flex;flex-direction:column;align-items:center;flex:1}
+.home-tee img {width:100%;height:auto;max-width:308px;filter:drop-shadow(3px 7px 5px #4f2b002b)}
+.home-tee h3 {font-size:clamp(21px,1.8vw,29px);line-height:1.18;text-wrap:balance;margin:auto 0;padding-top:14px}
+.home-tee-price {font-size:16px;font-weight:600;line-height:1.3;margin:8px 0 14px}
+.home-tee form {display:grid;grid-template-columns:minmax(80px,1fr) 1.8fr;gap:7px}
+.home-tee label {position:relative;display:block}
+.home-tee label svg {position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
+.home-tee select,.home-tee button {width:100%;height:46px;border-radius:0;border:2px solid #171817;font-weight:700;cursor:pointer}
+.home-tee select {appearance:none;background:transparent;color:#171817;font-size:16px;padding:0 24px 0 10px}
+.home-tee option {background:white;color:#171817}
+.home-tee button {justify-content:center;gap:7px;background:#171817;color:#fff;font-size:14px;padding:0 4px}
+.home-tee button:hover,.home-tee select:hover {background:#fff;color:#171817}
+.home-shirts :is(a,select,button):focus-visible {outline:3px solid #171817;outline-offset:3px}
+.home-tee-status {margin-top:12px;min-height:76px;font-size:14px}
+@media(prefers-reduced-motion:no-preference) and (hover:hover) {
+ .home-tee img {transition:transform .2s ease}
+ .home-tee-link:hover img {transform:translateY(-4px)}
+}
+@media(max-width:1000px) and (min-width:801px){.home-tee-long {display:none}}
+@media(max-width:800px){
+ .home-tee-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 4vw}
+ .home-shirts header a {font-size:13px}
+ .home-tee h3 {font-size:clamp(18px,3.9vw,24px);padding-top:10px}
+ .home-tee-price {font-size:14px;margin:6px 0 10px}
+}
+@media(max-width:500px){
+ .home-shirts {padding-top:14px}
+ .home-shirts h2 {font-size:clamp(23px,6.6vw,33px)}
+ .home-shirts header {gap:5px;padding-bottom:7px}
+ .home-shirts header a {font-size:12px;gap:1px}
+ .home-shirts header svg {width:14px}
+ .home-tee-grid {margin-top:14px}
+ .home-tee form {grid-template-columns:minmax(73px,1fr) 1.25fr;gap:4px}
+ .home-tee select {padding-left:6px;padding-right:17px}
+ .home-tee label svg {right:3px;width:14px}
+ .home-tee button {gap:4px;font-size:13px}
+ .home-tee-long {display:none}
+}
+@media(max-width:355px){.home-tee button svg{display:none}.home-shirts header a {font-size:11px}}
