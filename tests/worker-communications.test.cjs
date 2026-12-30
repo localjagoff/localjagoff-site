@@ -559,3 +559,55 @@ test('catalog Preview rejects tampering, wrong store, age, malformed data and pr
   assert.equal((await notify(catalog(),{storeFactory:forbidden})).code,400);
   assert.equal((await notify(catalog(),{preview:true,storeFactory:()=>({query:async()=>{throw new Error('fixture offline');}})})).code,503);
 });
+
+test('verified links retire only untouched owner warnings and recover previously claimed alerts once',async()=>{
+  await fixture();
+  const sqlClient={query:(q,p)=>db.query(q,p).then(r=>r.rows),transaction:jobs=>Promise.all(jobs)};
+  const s=createStore(env,{sqlClient}),key='owner/'+reference,notice={subject:'HIGH PRIORITY: fixture'},recovery={subject:'RECOVERED: fixture'};
+  await s.enqueue(key,'owner_alert',reference,notice);
+  await db.query('UPDATE comm_orders SET unresolved=true');
+  await s.resolveOwner(reference,recovery);
+  assert.equal((await row(key)).status,'pending');
+  await s.link(reference,123);
+  await s.resolveOwner(reference,recovery);await s.resolveOwner(reference,recovery);
+  assert.equal((await row(key)).status,'suppressed');
+  assert.equal(await s.claim(key),undefined);
+  assert.equal(await s.hasJob('owner-recovery/'+reference),false);
+  await fixture();
+  await s.enqueue(key,'owner_alert',reference,notice);
+  const claimed=await s.claim(key);
+  await s.resolveOwner(reference,recovery);await s.resolveOwner(reference,recovery);
+  assert.equal((await row(key)).status,'sending');
+  assert.deepEqual((await row(key)).payload,notice);
+  assert.deepEqual((await row('owner-recovery/'+reference)).payload,recovery);
+  await s.finish(claimed,'sent');
+  assert.equal((await db.query("SELECT * FROM comm_outbox WHERE kind='owner_recovery'")).rows.length,1);
+});
+test('pre-release owner success terminates without provider send, quota use or further retries',async()=>{
+  await fixture();
+  const key='owner/'+reference;
+  await store.enqueue(key,'owner_order',reference,{subject:'PAID ORDER: Local Jagoff '+reference});
+  assert.equal((await deliver(store,{key,env,send:forbidden,logger})).outcome,'suppressed');
+  assert.equal((await row(key)).status,'suppressed');
+  assert.equal(await store.claim(key),undefined);
+  assert.equal((await db.query('SELECT * FROM comm_rate')).rows.length,0);
+});
+test('previously queued invitations gain the secondary link once, after eligibility, preserving token on retry',async()=>{
+  const f=await fixture();
+  f.shipments[0].shipped_at=new Date(Date.now()-7*DAY).toISOString();
+  f.shipments[0].delivered_at=new Date(Date.now()-5*DAY).toISOString();
+  await f.run();
+  const key='review/'+reference,expected=(await row(key)).payload,old={...expected};
+  old.html=old.html.replace(/<p style="font-size:14px;"><a [^>]+>You can also[^<]+<\/a><\/p>/,'');
+  old.text=old.text.replace(/You can also[^\n]+\n\n/,'');
+  assert.doesNotMatch(old.html+old.text,/facebook/);
+  await db.query('UPDATE comm_outbox SET payload=$1,payload_hash=$2 WHERE key=$3',[JSON.stringify(old),hash(old),key]);
+  const options={env,key,logger,beforeReview:f.service.beforeReview};
+  assert.equal((await deliver(store,{...options,send:async()=>{throw Error('offline')}})).outcome,'retry_scheduled');
+  const saved=await row(key);
+  assert.deepEqual(saved.payload,expected);assert.equal(saved.payload_hash,hash(expected));
+  await db.query('UPDATE comm_outbox SET next_attempt_at=now() WHERE key=$1',[key]);
+  let accepted;
+  assert.equal((await deliver(store,{...options,send:async payload=>{accepted=payload;return {id:'fixture'}}})).outcome,'sent');
+  assert.deepEqual(accepted,expected);
+});

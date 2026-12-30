@@ -44,7 +44,8 @@ test('real SQL and lifecycle code use only isolated synthetic rows; providers ne
     assert.deepEqual(results[1].simulated_provider_calls,{stripe:1,printful:5,email:0});
     assert.deepEqual(results[3].simulated_provider_calls,{stripe:1,printful:5,email:1});
     assert.equal((await probe.run(env,{...options,phase:11})).outcome,'capacity_disabled');
-    assert.equal(results[8].simulated_provider_calls.email,2);
+    assert.equal(results[8].simulated_provider_calls.email,1);
+    assert.equal(results[10].simulated_provider_calls.email,2);
     assert.equal(results[9].simulated_provider_calls.email,0);
     assert.equal(results[10].status,500);
     const status=await probe.status(env,options);

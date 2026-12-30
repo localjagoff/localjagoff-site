@@ -116,6 +116,10 @@ test("review copy is clear, optional, and not an upsell", () => {
     assert.ok(body.includes('Thanks for making Local Jagoff part of your rotation. How did everything work out? A quick rating or honest review helps the next jagoff know what they’re getting.'));
     assert.ok(body.includes('REVIEW YOUR ORDER'));
     assert.ok(body.includes('https://www.localjagoff.com/review#test-fixture'));
+    const facebook='https://www.facebook.com/localjagoff/reviews/';
+    assert.equal(body.split(facebook).length,2);
+    assert.ok(body.indexOf(facebook)>body.indexOf('review#test-fixture'));
+    assert.ok(!body.includes(facebook+'#'));
     assert.equal(body.split('Questions about your order? Just reply to this email.').length-1,1);
     assert.doesNotMatch(body,/Still waiting|How’s your Local Jagoff gear|REVIEW YOUR GEAR|Leaving a review is optional/);
   }

@@ -42,19 +42,18 @@ async function main(){
     const owner={...paid,summary:{reference},payload:{...payload,subject:'HIGH PRIORITY synthetic owner warning'}};
     await Promise.all([store.startOwner(owner),store.startOwner(owner)]);
     assert.equal(await store.claim('owner/'+reference),undefined);
-    const normal={...payload,subject:'Paid synthetic owner'},recovery={...payload,subject:'Recovered synthetic owner'};
-    await Promise.all([store.resolveOwner(reference,normal,recovery),store.resolveOwner(reference,normal,recovery)]);
+    const recovery={...payload,subject:'Recovered synthetic owner'};
+    await Promise.all([store.resolveOwner(reference,recovery),store.resolveOwner(reference,recovery)]);
     const ownerClaims=await Promise.all([store.claim('owner/'+reference),store.claim('owner/'+reference)]);
-    assert.equal(ownerClaims.filter(Boolean).length,1);
-    const normalJob=ownerClaims.find(Boolean);assert.equal(normalJob.kind,'owner_order');assert.deepEqual(normalJob.payload,normal);
-    await store.markAttempt(normalJob);await store.finish(normalJob,'sent',{providerId:'synthetic-owner'});
-    await store.resolveOwner(reference,normal,recovery);assert.equal(await store.hasJob('owner-recovery/'+reference),false);
+    assert.equal(ownerClaims.filter(Boolean).length,0);
+    assert.equal((await store.query('SELECT status FROM comm_outbox WHERE key=$1',['owner/'+reference]))[0].status,'suppressed');
+    await store.resolveOwner(reference,recovery);assert.equal(await store.hasJob('owner-recovery/'+reference),false);
     // Reuse only this run's isolated fixture to exercise an ambiguous send/recovery race.
     await store.query('DELETE FROM comm_outbox WHERE key=$1',['owner/'+reference]);
     await store.startOwner(owner);await store.expediteOwner(reference);
     const urgent=await store.claim('owner/'+reference);assert.equal(urgent.kind,'owner_alert');
     await store.markAttempt(urgent);
-    await Promise.all([store.resolveOwner(reference,normal,recovery),store.resolveOwner(reference,normal,recovery)]);
+    await Promise.all([store.resolveOwner(reference,recovery),store.resolveOwner(reference,recovery)]);
     const preserved=(await store.query('SELECT payload,payload_hash FROM comm_outbox WHERE key=$1',[urgent.key]))[0];
     assert.deepEqual(preserved.payload,urgent.payload);assert.equal(preserved.payload_hash,urgent.payload_hash);
     assert.equal(Number((await store.query("SELECT count(*) AS n FROM comm_outbox WHERE order_ref=$1 AND kind='owner_recovery'",[reference]))[0].n),1);

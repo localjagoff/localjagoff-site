@@ -12,15 +12,15 @@ function session() {
 }
 test('owner alerts have a fixed owner recipient, complete paid facts and escaped customer content',()=>{
   const summary=paidSummary(session(),'LJfixture');
-  const urgent=ownerEmail(summary),normal=ownerEmail(summary,{id:123,status:'draft'});
-  for(const payload of [urgent,normal]) {
+  const urgent=ownerEmail(summary),recovery=ownerEmail(summary,{id:123,status:'draft'});
+  for(const payload of [urgent,recovery]) {
     assert.deepEqual(payload.to,['hello@localjagoff.com']);assert.equal(payload.reply_to,'hello@localjagoff.com');
     assert.match(payload.from,/orders@localjagoff.com/);assert.match(payload.text,/\$65\.99 USD/);
     assert.match(payload.text,/Qty 2/);assert.match(payload.text,/1 Synthetic Street/);assert.match(payload.text,/Stripe payment status: PAID/);
     assert.match(payload.html,/&lt;Customer&gt;/);assert.doesNotMatch(payload.html,/<Customer>/);
   }
   assert.match(urgent.subject,/HIGH PRIORITY/);assert.match(urgent.text,/4 business hours/);
-  assert.match(normal.text,/Printful order 123: draft/);assert.doesNotMatch(normal.subject,/HIGH PRIORITY/);
+  assert.match(recovery.text,/Printful order 123: draft/);assert.match(recovery.subject,/^RECOVERED:/);
 });
 test('owner summary refuses TEST, unpaid or wrong-store sessions and never invents missing facts',()=>{
   for(const change of [{livemode:false},{payment_status:'unpaid'},{currency:'eur'},{metadata:{store_id:'wrong'}}]) {
@@ -48,12 +48,12 @@ test('owner outcome dispatch uses stable order keys and remains durable during s
   const service=createService({env:{VERCEL_ENV:'production'},stripe:forbidden,fetchImpl:forbidden,
     dispatch:async(s,{key})=>{calls.push(key);throw new Error('sender offline');},
     store:{order:async()=>({session_id:saved.id,owner_summary:summary}),hasJob:async()=>true,
-      link:async()=>calls.push('linked'),resolveOwner:async(ref,normal,recovery)=>{
-        assert.match(normal.subject,/PAID ORDER/);assert.match(recovery.subject,/RECOVERED/);calls.push('resolved');
+      link:async()=>calls.push('linked'),resolveOwner:async(ref,recovery)=>{
+        assert.match(recovery.subject,/RECOVERED/);calls.push('resolved');
       },expediteOwner:async()=>calls.push('expedited')}});
   await service.recordLinked({reference:'LJfixture',session:saved,order:{id:123,status:'draft'}});
   await service.recordFailed({reference:'LJfixture',session:saved,event:{livemode:true}});
-  assert.deepEqual(calls,['linked','resolved','owner/LJfixture','owner-recovery/LJfixture','expedited','owner/LJfixture']);
+  assert.deepEqual(calls,['linked','resolved','owner-recovery/LJfixture','expedited','owner/LJfixture']);
 });
 test('Preview and TEST owner callbacks refuse before durable storage',async()=>{
   const saved=session();
